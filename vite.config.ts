@@ -7,6 +7,9 @@ import { defineConfig } from "vite"
 export default defineConfig({
   resolve: { tsconfigPaths: true },
   plugins: [tailwindcss(), ...(process.env.VITEST ? [] : [reactRouter()])],
+  server: {
+    allowedHosts: [".us3p.cursorvm.com"],
+  },
   test: {
     environment: "jsdom",
     setupFiles: ["./app/test/setup.ts"],
