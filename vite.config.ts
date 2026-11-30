@@ -8,9 +8,7 @@ export default defineConfig({
   resolve: { tsconfigPaths: true },
   plugins: [tailwindcss(), ...(process.env.VITEST ? [] : [reactRouter()])],
   server: {
-    allowedHosts: [
-      "fd37640a9bac0b120865-pod-yvnjoipiozaq5icniw4wpzg5la-5173.us3p.cursorvm.com",
-    ],
+    allowedHosts: [".us3p.cursorvm.com"],
   },
   test: {
     environment: "jsdom",
