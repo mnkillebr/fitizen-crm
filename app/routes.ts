@@ -12,6 +12,7 @@ export default [
   route("logout", "routes/logout.tsx"),
   route("dashboard", "routes/dashboard/layout.tsx", [
     index("routes/dashboard/index.tsx"),
+    route("coach/calendar", "routes/dashboard/coach.calendar.tsx"),
     route("coach/clients", "routes/dashboard/coach.clients.tsx"),
     route("coach/client/:clientId/workouts/history", "routes/dashboard/coach.client.$clientId.workouts.history.tsx"),
     route("coach/client/:clientId/workouts/backfill", "routes/dashboard/coach.client.$clientId.workouts.backfill.tsx"),
