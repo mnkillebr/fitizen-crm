@@ -89,3 +89,19 @@ export async function updateUserAvatarUrl(userId: string, avatarUrl: string) {
 
   return updated ?? null
 }
+
+export async function updateUserTimeZone(userId: string, timeZone: string) {
+  const [updated] = await db
+    .update(User)
+    .set({
+      timeZone,
+      updatedAt: new Date(),
+    })
+    .where(eq(User.id, userId))
+    .returning({
+      id: User.id,
+      timeZone: User.timeZone,
+    })
+
+  return updated ?? null
+}
