@@ -2,6 +2,7 @@ import {
   BarbellIcon,
   BowlFoodIcon,
   CalendarBlankIcon,
+  ClipboardTextIcon,
   GearSixIcon,
   HouseIcon,
   PersonSimpleRunIcon,
@@ -29,6 +30,12 @@ const coachNavItems: DashboardNavItem[] = [
       pathname.startsWith("/dashboard/coach/client/"),
   },
   {
+    title: "Calendar",
+    to: "/dashboard/coach/calendar",
+    icon: CalendarBlankIcon,
+    isActive: (pathname) => pathname.startsWith("/dashboard/coach/calendar"),
+  },
+  {
     title: "Exercises",
     to: "/dashboard/exercises",
     icon: BarbellIcon,
@@ -37,7 +44,7 @@ const coachNavItems: DashboardNavItem[] = [
   {
     title: "Workouts",
     to: "/dashboard/workouts",
-    icon: CalendarBlankIcon,
+    icon: ClipboardTextIcon,
     isActive: (pathname) => pathname.startsWith("/dashboard/workouts"),
   },
 ]

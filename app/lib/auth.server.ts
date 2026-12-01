@@ -11,6 +11,7 @@ export type SessionUser = {
   lastName: string
   email: string
   avatarUrl: string | null
+  timeZone: string | null
   approvedCoach: boolean
   admin: boolean
 }
@@ -40,6 +41,7 @@ export async function getSessionUser(
     lastName: user.lastName,
     email: user.email,
     avatarUrl: user.avatarUrl ?? null,
+    timeZone: user.timeZone ?? null,
     approvedCoach: user.approvedCoach,
     admin: user.admin,
   }
