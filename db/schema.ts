@@ -126,6 +126,12 @@ export const NutritionGoal = pgEnum('NutritionGoal', [
   'moderate_gain',
 ])
 
+export const SessionLocation = pgEnum('SessionLocation', [
+  'in_person',
+  'phone',
+  'video_call',
+])
+
 export type ExercisePlaneOfMotionValue =
   (typeof ExercisePlaneOfMotion.enumValues)[number]
 export type ExerciseSupportValue = (typeof ExerciseSupport.enumValues)[number]
@@ -141,6 +147,8 @@ export const User = pgTable('User', {
   email: varchar('email', { length: 255 }).notNull().unique(),
   /** Cloudinary delivery URL for the user's profile photo. */
   avatarUrl: text('avatarUrl'),
+  /** IANA timezone used for calendar availability and local time conversion. */
+  timeZone: text('timeZone'),
 	createdAt: timestamp('createdAt', { precision: 3 }).notNull().defaultNow(),
 	updatedAt: timestamp('updatedAt', { precision: 3 }).notNull(),
 	role: Role('role').notNull(),
@@ -481,6 +489,105 @@ export const InBodyScan = pgTable('InBodyScan', {
   updatedAt: timestamp('updatedAt', { precision: 3 }).notNull(),
 })
 
+/** Reusable calendar session templates owned by a coach. */
+export const SessionType = pgTable('SessionType', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  coachId: uuid('coachId')
+    .notNull()
+    .references(() => User.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  name: text('name').notNull(),
+  durationMinutes: integer('durationMinutes').notNull(),
+  location: SessionLocation('location').notNull(),
+  address: text('address'),
+  meetingUrl: text('meetingUrl'),
+  description: text('description'),
+  createdAt: timestamp('createdAt', { precision: 3 }).notNull().defaultNow(),
+  updatedAt: timestamp('updatedAt', { precision: 3 }).notNull(),
+})
+
+/** Booked coach/client calendar session (optionally linked to a workout). */
+export const CalendarSession = pgTable('CalendarSession', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  coachId: uuid('coachId')
+    .notNull()
+    .references(() => User.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  memberId: uuid('memberId')
+    .notNull()
+    .references(() => User.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  sessionTypeId: uuid('sessionTypeId').references(() => SessionType.id, {
+    onDelete: 'set null',
+    onUpdate: 'cascade',
+  }),
+  workoutId: uuid('workoutId').references(() => Workout.id, {
+    onDelete: 'set null',
+    onUpdate: 'cascade',
+  }),
+  title: text('title').notNull(),
+  description: text('description'),
+  durationMinutes: integer('durationMinutes').notNull(),
+  location: SessionLocation('location').notNull(),
+  address: text('address'),
+  meetingUrl: text('meetingUrl'),
+  startsAt: timestamp('startsAt', { precision: 3, withTimezone: true }).notNull(),
+  endsAt: timestamp('endsAt', { precision: 3, withTimezone: true }).notNull(),
+  createdAt: timestamp('createdAt', { precision: 3 }).notNull().defaultNow(),
+  updatedAt: timestamp('updatedAt', { precision: 3 }).notNull(),
+})
+
+/** Named weekly availability schedule for a coach. */
+export const AvailabilitySchedule = pgTable('AvailabilitySchedule', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  coachId: uuid('coachId')
+    .notNull()
+    .references(() => User.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  name: text('name').notNull(),
+  timeZone: text('timeZone').notNull(),
+  createdAt: timestamp('createdAt', { precision: 3 }).notNull().defaultNow(),
+  updatedAt: timestamp('updatedAt', { precision: 3 }).notNull(),
+})
+
+/** Per-weekday availability toggle within a schedule. */
+export const AvailabilityDay = pgTable('AvailabilityDay', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  scheduleId: uuid('scheduleId')
+    .notNull()
+    .references(() => AvailabilitySchedule.id, {
+      onDelete: 'cascade',
+      onUpdate: 'cascade',
+    }),
+  /** 0 = Sunday … 6 = Saturday */
+  dayOfWeek: integer('dayOfWeek').notNull(),
+  isAvailable: boolean('isAvailable').notNull().default(false),
+})
+
+/** Local time-of-day ranges for an available weekday. */
+export const AvailabilitySlot = pgTable('AvailabilitySlot', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  dayId: uuid('dayId')
+    .notNull()
+    .references(() => AvailabilityDay.id, {
+      onDelete: 'cascade',
+      onUpdate: 'cascade',
+    }),
+  /** Minutes from local midnight in the schedule timezone. */
+  startMinute: integer('startMinute').notNull(),
+  endMinute: integer('endMinute').notNull(),
+})
+
+/** Coach blocked time that cannot be booked. */
+export const BlockedTime = pgTable('BlockedTime', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  coachId: uuid('coachId')
+    .notNull()
+    .references(() => User.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  title: text('title'),
+  allDay: boolean('allDay').notNull().default(false),
+  startsAt: timestamp('startsAt', { precision: 3, withTimezone: true }).notNull(),
+  endsAt: timestamp('endsAt', { precision: 3, withTimezone: true }).notNull(),
+  createdAt: timestamp('createdAt', { precision: 3 }).notNull().defaultNow(),
+  updatedAt: timestamp('updatedAt', { precision: 3 }).notNull(),
+})
+
 export const UserRelations = relations(User, ({ one, many }) => ({
   googleProfile: one(GoogleProfile, {
     fields: [User.id],
@@ -511,6 +618,13 @@ export const UserRelations = relations(User, ({ one, many }) => ({
   workoutLogsLogged: many(WorkoutLog, { relationName: 'workoutLogLoggedBy' }),
   inBodyScans: many(InBodyScan, { relationName: 'inBodyScanMember' }),
   inBodyScansRecorded: many(InBodyScan, { relationName: 'inBodyScanRecordedBy' }),
+  sessionTypes: many(SessionType, { relationName: 'sessionTypeCoach' }),
+  coachedCalendarSessions: many(CalendarSession, { relationName: 'calendarSessionCoach' }),
+  memberCalendarSessions: many(CalendarSession, { relationName: 'calendarSessionMember' }),
+  availabilitySchedules: many(AvailabilitySchedule, {
+    relationName: 'availabilityScheduleCoach',
+  }),
+  blockedTimes: many(BlockedTime, { relationName: 'blockedTimeCoach' }),
 }));
 
 export const MemberProfileRelations = relations(MemberProfile, ({ one }) => ({
@@ -612,7 +726,76 @@ export const WorkoutRelations = relations(Workout, ({ one, many }) => ({
   }),
   blocks: many(WorkoutBlock),
   logs: many(WorkoutLog),
+  calendarSessions: many(CalendarSession),
 }));
+
+export const SessionTypeRelations = relations(SessionType, ({ one, many }) => ({
+  coach: one(User, {
+    fields: [SessionType.coachId],
+    references: [User.id],
+    relationName: 'sessionTypeCoach',
+  }),
+  sessions: many(CalendarSession),
+}))
+
+export const CalendarSessionRelations = relations(CalendarSession, ({ one }) => ({
+  coach: one(User, {
+    fields: [CalendarSession.coachId],
+    references: [User.id],
+    relationName: 'calendarSessionCoach',
+  }),
+  member: one(User, {
+    fields: [CalendarSession.memberId],
+    references: [User.id],
+    relationName: 'calendarSessionMember',
+  }),
+  sessionType: one(SessionType, {
+    fields: [CalendarSession.sessionTypeId],
+    references: [SessionType.id],
+  }),
+  workout: one(Workout, {
+    fields: [CalendarSession.workoutId],
+    references: [Workout.id],
+  }),
+}))
+
+export const AvailabilityScheduleRelations = relations(
+  AvailabilitySchedule,
+  ({ one, many }) => ({
+    coach: one(User, {
+      fields: [AvailabilitySchedule.coachId],
+      references: [User.id],
+      relationName: 'availabilityScheduleCoach',
+    }),
+    days: many(AvailabilityDay),
+  })
+)
+
+export const AvailabilityDayRelations = relations(
+  AvailabilityDay,
+  ({ one, many }) => ({
+    schedule: one(AvailabilitySchedule, {
+      fields: [AvailabilityDay.scheduleId],
+      references: [AvailabilitySchedule.id],
+    }),
+    slots: many(AvailabilitySlot),
+  })
+)
+
+export const AvailabilitySlotRelations = relations(AvailabilitySlot, ({ one }) => ({
+  day: one(AvailabilityDay, {
+    fields: [AvailabilitySlot.dayId],
+    references: [AvailabilityDay.id],
+  }),
+}))
+
+export const BlockedTimeRelations = relations(BlockedTime, ({ one }) => ({
+  coach: one(User, {
+    fields: [BlockedTime.coachId],
+    references: [User.id],
+    relationName: 'blockedTimeCoach',
+  }),
+}))
 
 export const WorkoutBlockRelations = relations(WorkoutBlock, ({ one, many }) => ({
   workout: one(Workout, {
