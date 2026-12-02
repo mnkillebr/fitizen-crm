@@ -46,11 +46,9 @@ import {
 } from "../../../models/blocked-time.server"
 import {
   assertMemberBelongsToCoach,
-  assertWorkoutBelongsToCoachMember,
   createCalendarSession,
   deleteCalendarSession,
   listCalendarSessionsForCoachInRange,
-  listMemberWorkoutsForLink,
   updateCalendarSession,
 } from "../../../models/calendar-session.server"
 import { getCoachClientRows } from "../../../models/client.server"
@@ -59,6 +57,10 @@ import {
   listSessionTypesForCoach,
 } from "../../../models/session-type.server"
 import { updateUserTimeZone } from "../../../models/user.server"
+import {
+  assignTemplateToClient,
+  getCoachWorkoutTemplates,
+} from "../../../models/workout-template.server"
 
 type ActionResult = {
   ok?: boolean
@@ -87,29 +89,13 @@ export async function loader({ request }: Route.LoaderArgs) {
   const clients = await getCoachClientRows(user.id)
   const activeClients = clients.filter((client) => client.status === "active")
 
-  const [sessionTypes, sessions, blockedTimes, schedules, workouts] =
+  const [sessionTypes, sessions, blockedTimes, schedules, workoutTemplates] =
     await Promise.all([
       listSessionTypesForCoach(user.id),
       listCalendarSessionsForCoachInRange(user.id, start, end),
       listBlockedTimesForCoachInRange(user.id, start, end),
       listAvailabilitySchedulesForCoach(user.id),
-      (async () => {
-        const rows = await Promise.all(
-          activeClients.map(async (client) => {
-            const clientWorkouts = await listMemberWorkoutsForLink(
-              user.id,
-              client.id
-            )
-            return clientWorkouts.map((workout) => ({
-              id: workout.id,
-              memberId: client.id,
-              title: workout.title,
-              workoutDate: workout.workoutDate.toISOString(),
-            }))
-          })
-        )
-        return rows.flat()
-      })(),
+      getCoachWorkoutTemplates(user.id),
     ])
 
   return {
@@ -170,7 +156,11 @@ export async function loader({ request }: Route.LoaderArgs) {
         })),
       })
     ),
-    workouts,
+    workoutTemplates: workoutTemplates.map((template) => ({
+      id: template.id,
+      title: template.title,
+      style: template.style,
+    })),
     view,
     date: url.searchParams.get("date"),
   }
@@ -204,20 +194,6 @@ export async function action({ request }: Route.ActionArgs) {
       return { intent, formError: "Select a valid client." } satisfies ActionResult
     }
 
-    if (values.workoutId) {
-      const workoutOk = await assertWorkoutBelongsToCoachMember(
-        user.id,
-        values.memberId,
-        values.workoutId
-      )
-      if (!workoutOk) {
-        return {
-          intent,
-          formError: "Select a valid workout for this client.",
-        } satisfies ActionResult
-      }
-    }
-
     let sessionTypeId = values.sessionTypeId
     if (values.typeMode === "new_type") {
       const createdType = await createSessionType({
@@ -235,10 +211,33 @@ export async function action({ request }: Route.ActionArgs) {
     }
 
     const { startsAt, endsAt } = sessionFormToUtcRange(values)
+
+    let workoutId: string | null | undefined
+    if (values.workoutTemplateId) {
+      const assigned = await assignTemplateToClient(
+        user.id,
+        values.workoutTemplateId,
+        values.memberId,
+        startsAt
+      )
+      if (!assigned.ok) {
+        return {
+          intent,
+          formError:
+            assigned.reason === "client_not_found"
+              ? "Select a valid client."
+              : "Select a valid workout template.",
+        } satisfies ActionResult
+      }
+      workoutId = assigned.workoutId
+    } else if (intent === "create-session") {
+      workoutId = null
+    }
+
     const payload = {
       memberId: values.memberId,
       sessionTypeId: sessionTypeId ?? null,
-      workoutId: values.workoutId ?? null,
+      ...(workoutId !== undefined ? { workoutId } : {}),
       title: values.title,
       description: values.description ?? null,
       durationMinutes: values.durationMinutes,
@@ -259,6 +258,7 @@ export async function action({ request }: Route.ActionArgs) {
       await createCalendarSession({
         coachId: user.id,
         ...payload,
+        workoutId: workoutId ?? null,
       })
     }
 
@@ -520,7 +520,7 @@ export default function CoachCalendarPage() {
         timeZone={timeZone}
         clients={data.clients}
         sessionTypes={data.sessionTypes}
-        workouts={data.workouts}
+        workoutTemplates={data.workoutTemplates}
         editing={editingSession}
         defaultStartDate={slotDefaults?.date}
         defaultStartTime={slotDefaults?.time}

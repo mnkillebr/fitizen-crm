@@ -1,6 +1,6 @@
 import {
   ArrowLeftIcon,
-  CalendarBlankIcon,
+  BarbellIcon,
   BowlFoodIcon,
   PersonSimpleRunIcon,
   PersonSimpleTaiChiIcon,
@@ -20,6 +20,7 @@ import { InBodyScanHistory } from "~/components/inbody-scan-history"
 import { InBodyTrends } from "~/components/inbody-trends"
 import { NutritionTargetSummary } from "~/components/nutrition-target-summary"
 import { StrengthTrends } from "~/components/strength-trends"
+import { NextSessionCard } from "~/components/next-session-card"
 import { Badge } from "~/components/ui/badge"
 import { Button } from "~/components/ui/button"
 import {
@@ -37,7 +38,6 @@ import {
   resolveTrendSelections,
 } from "~/lib/strength-trends"
 import { workoutStyleLabels } from "~/lib/workout-builder"
-import { workoutStatusLabels } from "~/lib/workout-log-form"
 import { getCoachClientById } from "../../../models/client.server"
 import {
   getExerciseLogEntries,
@@ -50,10 +50,8 @@ import {
 } from "../../../models/inbody.server"
 import { getMemberGoalsForCoach } from "../../../models/member-profile.server"
 import { getMemberNutritionTarget } from "../../../models/nutrition.server"
-import {
-  getPreviousCompletedLogForClient,
-  getUpcomingWorkoutForClient,
-} from "../../../models/workout.server"
+import { getNextCalendarSessionForClient } from "../../../models/calendar-session.server"
+import { getPreviousCompletedLogForClient } from "../../../models/workout.server"
 
 type ActionData =
   | {
@@ -72,14 +70,14 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const searchParams = new URL(request.url).searchParams
 
   const [
-    upcomingWorkout,
+    nextSession,
     previousWorkout,
     loggedExercises,
     inBodyScans,
     goals,
     nutritionTarget,
   ] = await Promise.all([
-    getUpcomingWorkoutForClient(user.id, params.clientId),
+    getNextCalendarSessionForClient(user.id, params.clientId, new Date()),
     getPreviousCompletedLogForClient(user.id, params.clientId),
     getLoggedExercisesForMember(params.clientId),
     getCoachInBodyScansForMember(user.id, params.clientId, "desc"),
@@ -113,7 +111,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 
   return {
     client,
-    upcomingWorkout,
+    nextSession,
     previousWorkout,
     loggedExercises,
     trendSlides,
@@ -156,7 +154,7 @@ export async function action({ request, params }: Route.ActionArgs) {
 export default function CoachClientDashboard() {
   const {
     client,
-    upcomingWorkout,
+    nextSession,
     previousWorkout,
     loggedExercises,
     trendSlides,
@@ -188,42 +186,31 @@ export default function CoachClientDashboard() {
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <TargetIcon className="size-5 text-primary" />
-            <CardTitle className="text-lg">Goals</CardTitle>
-            <CardDescription>
-              S.M.A.R.T. fitness goals from this client&apos;s profile.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {goals.length > 0 ? (
-              <ol className="space-y-3">
-                {goals.map((goal, index) => (
-                  <li
-                    key={goal.id}
-                    className="rounded-md border p-4 text-sm leading-relaxed"
-                  >
-                    <span className="mb-1 block text-xs font-medium text-muted-foreground">
-                      Goal {index + 1}
-                    </span>
-                    {goal.statement}
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <div className="rounded-md border border-dashed p-6 text-center">
-                <p className="text-sm font-medium">No goals on file yet</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Goals will appear here once the client adds them to their
-                  profile.
-                </p>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <NextSessionCard
+          session={nextSession}
+          getWorkoutHref={(workoutId) =>
+            `/dashboard/coach/client/${client.id}/workout/${workoutId}/log`
+          }
+        />
+        <Link
+          to={`/dashboard/coach/client/${client.id}/training`}
+          className="rounded-xl transition-colors hover:bg-muted/30"
+        >
+          <Card className="h-full transition-colors hover:border-primary/40">
+            <CardHeader>
+              <BarbellIcon className="size-5 text-primary" />
+              <CardTitle className="text-lg">Training</CardTitle>
+              <CardDescription>
+                Review assigned workouts by week and assign templates for this
+                client.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <p className="text-xs font-medium text-primary">Open training</p>
+            </CardContent>
+          </Card>
+        </Link>
         <Link
           to={`/dashboard/coach/client/${client.id}/nutrition`}
           className="rounded-xl transition-colors hover:bg-muted/30"
@@ -243,75 +230,9 @@ export default function CoachClientDashboard() {
             </CardContent>
           </Card>
         </Link>
-
-        <Link
-          to={`/dashboard/coach/client/${client.id}/correctives`}
-          className="rounded-xl transition-colors hover:bg-muted/30"
-        >
-          <Card className="h-full transition-colors hover:border-primary/40">
-            <CardHeader>
-              <PersonSimpleTaiChiIcon className="size-5 text-primary" />
-              <CardTitle className="text-lg">Corrective Protocol</CardTitle>
-              <CardDescription>
-                Stability, mobility, and activation work assigned to this client.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <p className="text-xs font-medium text-primary">View correctives</p>
-            </CardContent>
-          </Card>
-        </Link>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CalendarBlankIcon className="size-5 text-primary" />
-            <CardTitle className="text-lg">Upcoming workout</CardTitle>
-            <CardDescription>
-              Next scheduled session for this client.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {upcomingWorkout ? (
-              <Link
-                to={`/dashboard/coach/client/${client.id}/workout/${upcomingWorkout.id}/log`}
-                className="block rounded-md border p-4 transition-colors hover:border-primary/40 hover:bg-muted/20"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <p className="font-medium">
-                      {upcomingWorkout.title ?? "Scheduled workout"}
-                    </p>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      {new Date(upcomingWorkout.workoutDate).toLocaleDateString()}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Badge variant="secondary">
-                      {workoutStyleLabels[upcomingWorkout.style]}
-                    </Badge>
-                    <Badge variant="secondary">
-                      {workoutStatusLabels[upcomingWorkout.status]}
-                    </Badge>
-                  </div>
-                </div>
-                <p className="mt-3 text-xs font-medium text-primary">
-                  {upcomingWorkout.status === "in_progress"
-                    ? "Continue workout log"
-                    : "Preview workout"}
-                </p>
-              </Link>
-            ) : (
-              <div className="rounded-md border border-dashed p-6 text-center">
-                <p className="text-sm font-medium">No upcoming workout</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Workout scheduling will appear here once assigned.
-                </p>
-              </div>
-            )}
-          </CardContent>
-        </Card>
 
         <Card>
           <CardHeader>
@@ -372,6 +293,59 @@ export default function CoachClientDashboard() {
                     Log past workout
                   </Link>
                 </Button>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Link
+          to={`/dashboard/coach/client/${client.id}/correctives`}
+          className="rounded-xl transition-colors hover:bg-muted/30"
+        >
+          <Card className="h-full transition-colors hover:border-primary/40">
+            <CardHeader>
+              <PersonSimpleTaiChiIcon className="size-5 text-primary" />
+              <CardTitle className="text-lg">Corrective Protocol</CardTitle>
+              <CardDescription>
+                Stability, mobility, and activation work assigned to this client.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <p className="text-xs font-medium text-primary">View correctives</p>
+            </CardContent>
+          </Card>
+        </Link>
+        
+        <Card>
+          <CardHeader>
+            <TargetIcon className="size-5 text-primary" />
+            <CardTitle className="text-lg">Goals</CardTitle>
+            <CardDescription>
+              S.M.A.R.T. fitness goals from this client&apos;s profile.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {goals.length > 0 ? (
+              <ol className="space-y-3">
+                {goals.map((goal, index) => (
+                  <li
+                    key={goal.id}
+                    className="rounded-md border p-4 text-sm leading-relaxed"
+                  >
+                    <span className="mb-1 block text-xs font-medium text-muted-foreground">
+                      Goal {index + 1}
+                    </span>
+                    {goal.statement}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <div className="rounded-md border border-dashed p-6 text-center">
+                <p className="text-sm font-medium">No goals on file yet</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Goals will appear here once the client adds them to their
+                  profile.
+                </p>
               </div>
             )}
           </CardContent>
