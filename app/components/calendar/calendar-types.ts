@@ -55,11 +55,10 @@ export type CalendarSessionTypeOption = {
   description: string | null
 }
 
-export type CalendarWorkoutOption = {
+export type CalendarWorkoutTemplateOption = {
   id: string
-  memberId: string
-  title: string | null
-  workoutDate: string
+  title: string
+  style: string
 }
 
 export type CalendarAvailabilitySchedule = {

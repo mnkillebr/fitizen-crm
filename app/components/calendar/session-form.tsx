@@ -1,12 +1,12 @@
 import { Form, useNavigation } from "react-router"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useState } from "react"
 
 import { ResponsiveFormShell } from "~/components/calendar/responsive-form-shell"
 import type {
   CalendarClientOption,
   CalendarSessionEvent,
   CalendarSessionTypeOption,
-  CalendarWorkoutOption,
+  CalendarWorkoutTemplateOption,
 } from "~/components/calendar/calendar-types"
 import { Button } from "~/components/ui/button"
 import { Input } from "~/components/ui/input"
@@ -40,7 +40,7 @@ type SessionFormProps = {
   timeZone: string
   clients: CalendarClientOption[]
   sessionTypes: CalendarSessionTypeOption[]
-  workouts: CalendarWorkoutOption[]
+  workoutTemplates: CalendarWorkoutTemplateOption[]
   editing?: CalendarSessionEvent | null
   defaultStartDate?: string | null
   defaultStartTime?: string | null
@@ -54,7 +54,7 @@ export function SessionForm({
   timeZone,
   clients,
   sessionTypes,
-  workouts,
+  workoutTemplates,
   editing,
   defaultStartDate,
   defaultStartTime,
@@ -77,7 +77,7 @@ export function SessionForm({
   const [description, setDescription] = useState("")
   const [startDate, setStartDate] = useState("")
   const [startTime, setStartTime] = useState("09:00")
-  const [workoutId, setWorkoutId] = useState("")
+  const [workoutTemplateId, setWorkoutTemplateId] = useState("")
   const [newTypeName, setNewTypeName] = useState("")
 
   useEffect(() => {
@@ -98,7 +98,7 @@ export function SessionForm({
       setStartTime(
         formatTimeInputInTimeZone(new Date(editing.startsAt), timeZone)
       )
-      setWorkoutId(editing.workoutId ?? "")
+      setWorkoutTemplateId("")
       setNewTypeName("")
       return
     }
@@ -117,7 +117,7 @@ export function SessionForm({
       defaultStartDate || formatDateInputInTimeZone(now, timeZone)
     )
     setStartTime(defaultStartTime || "09:00")
-    setWorkoutId("")
+    setWorkoutTemplateId("")
     setNewTypeName("")
   }, [
     open,
@@ -141,11 +141,6 @@ export function SessionForm({
     setDescription(selected.description ?? "")
   }, [typeMode, sessionTypeId, sessionTypes])
 
-  const memberWorkouts = useMemo(
-    () => workouts.filter((workout) => workout.memberId === memberId),
-    [workouts, memberId]
-  )
-
   return (
     <ResponsiveFormShell
       open={open}
@@ -163,10 +158,7 @@ export function SessionForm({
           <Select
             value={memberId}
             onValueChange={(value) => {
-              if (value) {
-                setMemberId(value)
-                setWorkoutId("")
-              }
+              if (value) setMemberId(value)
             }}
           >
             <SelectTrigger id="memberId" className="w-full">
@@ -383,30 +375,36 @@ export function SessionForm({
         </div>
 
         <div className="space-y-2">
-          <Label>Link workout (optional)</Label>
+          <Label>Assign workout template (optional)</Label>
           <Select
-            value={workoutId || "__none__"}
+            value={workoutTemplateId || "__none__"}
             onValueChange={(value) =>
-              setWorkoutId(!value || value === "__none__" ? "" : value)
+              setWorkoutTemplateId(!value || value === "__none__" ? "" : value)
             }
           >
             <SelectTrigger className="w-full">
-              <SelectValue placeholder="No workout linked" />
+              <SelectValue placeholder="No workout assigned" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="__none__">No workout linked</SelectItem>
-              {memberWorkouts.map((workout) => (
-                <SelectItem key={workout.id} value={workout.id}>
-                  {workout.title || "Workout"} ·{" "}
-                  {formatDateInputInTimeZone(
-                    new Date(workout.workoutDate),
-                    timeZone
-                  )}
+              <SelectItem value="__none__">No workout assigned</SelectItem>
+              {workoutTemplates.map((template) => (
+                <SelectItem key={template.id} value={template.id}>
+                  {template.title}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
-          <input type="hidden" name="workoutId" value={workoutId} />
+          <input type="hidden" name="workoutTemplateId" value={workoutTemplateId} />
+          <p className="text-xs text-muted-foreground">
+            Selecting a template assigns that workout to the client for this
+            session&apos;s date and time.
+          </p>
+          {editing?.workoutId ? (
+            <p className="text-xs text-muted-foreground">
+              This session already has a linked workout. Choosing a template
+              will assign a new one.
+            </p>
+          ) : null}
         </div>
 
         {formError ? (
