@@ -147,6 +147,7 @@ export type TrainingWorkoutSummary = {
   /** Session-linked meeting workout vs solo assigned workout. */
   kind: "session" | "assigned"
   sessionId: string | null
+  createdById: string | null
   status: WorkoutSelect["status"]
   style: WorkoutSelect["style"]
   exerciseCount: number
@@ -624,6 +625,7 @@ export async function getTrainingWorkoutsForClientInRange(
       id: Workout.id,
       title: Workout.title,
       workoutDate: Workout.workoutDate,
+      createdById: Workout.createdById,
       status: Workout.status,
       style: Workout.style,
     })
@@ -718,6 +720,7 @@ export async function getTrainingWorkoutsForClientInRange(
       dateKey: formatDateInputInTimeZone(workout.workoutDate, timeZone),
       kind: sessionId ? ("session" as const) : ("assigned" as const),
       sessionId,
+      createdById: workout.createdById,
       exerciseCount: workoutBlocks.reduce(
         (total, block) => total + block.exerciseCount,
         0

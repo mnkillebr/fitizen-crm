@@ -101,3 +101,17 @@ export async function getCoachClientById(
     joinedAt: member.joinedAt.toISOString(),
   }
 }
+
+/** Primary linked coach for a member (most recent CoachMember row). */
+export async function getCoachIdForMember(
+  memberId: string
+): Promise<string | null> {
+  const rows = await db
+    .select({ coachId: CoachMember.coachId })
+    .from(CoachMember)
+    .where(eq(CoachMember.memberId, memberId))
+    .orderBy(desc(CoachMember.createdAt))
+    .limit(1)
+
+  return rows[0]?.coachId ?? null
+}
