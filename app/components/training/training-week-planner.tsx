@@ -1,5 +1,5 @@
 import { CaretLeftIcon, CaretRightIcon, PlusIcon } from "@phosphor-icons/react"
-import { Link, useSearchParams } from "react-router"
+import { Link, useNavigate, useSearchParams } from "react-router"
 import { useMemo, useState } from "react"
 
 import { AssignWorkoutSheet } from "~/components/training/assign-workout-sheet"
@@ -19,14 +19,20 @@ import type { TrainingWorkoutSummary } from "../../../models/workout.server"
 import type { WorkoutTemplateSelect } from "../../../models/workout-template.server"
 
 type TrainingWeekPlannerProps = {
+  mode?: "coach" | "member"
   anchor: string
   endDate: string
   span: TrainingSpanWeeks
   days: string[]
   workouts: TrainingWorkoutSummary[]
-  templates: WorkoutTemplateSelect[]
+  templates?: WorkoutTemplateSelect[]
   assignError?: string | null
   getWorkoutHref: (workout: TrainingWorkoutSummary) => string
+  /** Member mode: build create URL for a day. */
+  getCreateHref?: (date: string) => string
+  /** Member mode: edit link for own ad-hoc workouts. */
+  getEditHref?: (workout: TrainingWorkoutSummary) => string | null
+  memberId?: string
 }
 
 function dayLabelParts(dateInput: string) {
@@ -53,86 +59,103 @@ function isSameLocalDay(dateInput: string, now = new Date()) {
 function WorkoutCard({
   workout,
   href,
+  editHref,
 }: {
   workout: TrainingWorkoutSummary
   href: string
+  editHref?: string | null
 }) {
   const displayStatus = getTrainingDisplayStatus(
     workout.status,
     new Date(workout.workoutDate)
   )
   const showStatusBadge = displayStatus !== "scheduled"
+  const kindLabel =
+    workout.createdById && workout.kind === "assigned"
+      ? "My workout"
+      : trainingKindLabels[workout.kind]
 
   return (
-    <Link
-      to={href}
-      className="block rounded-lg border bg-background p-3 transition-colors hover:border-primary/40 hover:bg-muted/20"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {trainingKindLabels[workout.kind]}
-          </p>
-          <p className="mt-1 text-sm font-semibold uppercase tracking-wide">
-            {workout.title ??
-              (workout.kind === "session"
-                ? "Session workout"
-                : "Assigned workout")}
-          </p>
-        </div>
-        <Badge
-          variant={
-            displayStatus === "missed" || displayStatus === "no_show"
-              ? "destructive"
+    <div className="rounded-lg border bg-background p-3 transition-colors hover:border-primary/40 hover:bg-muted/20">
+      <Link to={href} className="block">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              {kindLabel}
+            </p>
+            <p className="mt-1 text-sm font-semibold uppercase tracking-wide">
+              {workout.title ??
+                (workout.kind === "session"
+                  ? "Session workout"
+                  : "Assigned workout")}
+            </p>
+          </div>
+          <Badge
+            variant={
+              displayStatus === "missed" || displayStatus === "no_show"
+                ? "destructive"
+                : workout.kind === "session"
+                  ? "default"
+                  : "outline"
+            }
+          >
+            {showStatusBadge
+              ? trainingDisplayStatusLabels[displayStatus]
               : workout.kind === "session"
-                ? "default"
-                : "outline"
-          }
-        >
-          {showStatusBadge
-            ? trainingDisplayStatusLabels[displayStatus]
-            : workout.kind === "session"
-              ? "Session"
-              : "Assigned"}
-        </Badge>
-      </div>
-      {workout.blocks.length > 0 ? (
-        <ul className="mt-2 space-y-1.5">
-          {workout.blocks.slice(0, 3).map((block) => (
-            <li
-              key={block.id}
-              className="rounded-md bg-muted/50 px-2 py-1.5 text-xs text-muted-foreground"
-            >
-              <span className="font-medium text-foreground">
-                {block.name ?? "Block"}
-              </span>
-              <span className="mt-0.5 block">
-                {block.exerciseCount} exercise
-                {block.exerciseCount === 1 ? "" : "s"}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-2 text-xs text-muted-foreground">
-          {workout.exerciseCount} exercise
-          {workout.exerciseCount === 1 ? "" : "s"}
-        </p>
-      )}
-    </Link>
+                ? "Session"
+                : workout.createdById
+                  ? "Mine"
+                  : "Assigned"}
+          </Badge>
+        </div>
+        {workout.blocks.length > 0 ? (
+          <ul className="mt-2 space-y-1.5">
+            {workout.blocks.slice(0, 3).map((block) => (
+              <li
+                key={block.id}
+                className="rounded-md bg-muted/50 px-2 py-1.5 text-xs text-muted-foreground"
+              >
+                <span className="font-medium text-foreground">
+                  {block.name ?? "Block"}
+                </span>
+                <span className="mt-0.5 block">
+                  {block.exerciseCount} exercise
+                  {block.exerciseCount === 1 ? "" : "s"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 text-xs text-muted-foreground">
+            {workout.exerciseCount} exercise
+            {workout.exerciseCount === 1 ? "" : "s"}
+          </p>
+        )}
+      </Link>
+      {editHref ? (
+        <Button variant="ghost" size="sm" className="mt-2 w-full" asChild>
+          <Link to={editHref}>Edit</Link>
+        </Button>
+      ) : null}
+    </div>
   )
 }
 
 export function TrainingWeekPlanner({
+  mode = "coach",
   anchor,
   endDate,
   span,
   days,
   workouts,
-  templates,
+  templates = [],
   assignError,
   getWorkoutHref,
+  getCreateHref,
+  getEditHref,
+  memberId,
 }: TrainingWeekPlannerProps) {
+  const navigate = useNavigate()
   const [, setSearchParams] = useSearchParams()
   const [assignDate, setAssignDate] = useState<string | null>(null)
 
@@ -165,9 +188,15 @@ export function TrainingWeekPlanner({
     return chunks
   }, [days])
 
-  const assignDateLabel = assignDate
-    ? dayLabelParts(assignDate).full
-    : ""
+  const assignDateLabel = assignDate ? dayLabelParts(assignDate).full : ""
+
+  const onAddDay = (day: string) => {
+    if (mode === "member" && getCreateHref) {
+      navigate(getCreateHref(day))
+      return
+    }
+    setAssignDate(day)
+  }
 
   return (
     <div className="space-y-4">
@@ -234,7 +263,6 @@ export function TrainingWeekPlanner({
         </div>
       </div>
 
-      {/* Mobile day list */}
       <div className="space-y-3 sm:hidden">
         {days.map((day) => {
           const labels = dayLabelParts(day)
@@ -264,14 +292,25 @@ export function TrainingWeekPlanner({
                       key={workout.id}
                       workout={workout}
                       href={getWorkoutHref(workout)}
+                      editHref={
+                        memberId &&
+                        workout.createdById === memberId &&
+                        getEditHref
+                          ? getEditHref(workout)
+                          : null
+                      }
                     />
                   ))
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setAssignDate(day)}
+                    onClick={() => onAddDay(day)}
                     className="flex h-16 w-full items-center justify-center rounded-lg border border-dashed bg-muted/20 text-primary transition-colors hover:bg-muted/40"
-                    aria-label={`Assign workout on ${labels.full}`}
+                    aria-label={
+                      mode === "member"
+                        ? `Add workout on ${labels.full}`
+                        : `Assign workout on ${labels.full}`
+                    }
                   >
                     <PlusIcon className="size-5" />
                   </button>
@@ -282,10 +321,10 @@ export function TrainingWeekPlanner({
                     variant="ghost"
                     size="sm"
                     className="w-full"
-                    onClick={() => setAssignDate(day)}
+                    onClick={() => onAddDay(day)}
                   >
                     <PlusIcon />
-                    Add workout
+                    {mode === "member" ? "Add workout" : "Assign workout"}
                   </Button>
                 ) : null}
               </div>
@@ -294,7 +333,6 @@ export function TrainingWeekPlanner({
         })}
       </div>
 
-      {/* Desktop week columns */}
       <div className="hidden space-y-6 sm:block">
         {weeks.map((weekDays) => (
           <div
@@ -333,8 +371,12 @@ export function TrainingWeekPlanner({
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={`Assign workout on ${labels.full}`}
-                      onClick={() => setAssignDate(day)}
+                      aria-label={
+                        mode === "member"
+                          ? `Add workout on ${labels.full}`
+                          : `Assign workout on ${labels.full}`
+                      }
+                      onClick={() => onAddDay(day)}
                     >
                       <PlusIcon />
                     </Button>
@@ -345,6 +387,13 @@ export function TrainingWeekPlanner({
                         key={workout.id}
                         workout={workout}
                         href={getWorkoutHref(workout)}
+                        editHref={
+                          memberId &&
+                          workout.createdById === memberId &&
+                          getEditHref
+                            ? getEditHref(workout)
+                            : null
+                        }
                       />
                     ))}
                   </div>
@@ -355,16 +404,18 @@ export function TrainingWeekPlanner({
         ))}
       </div>
 
-      <AssignWorkoutSheet
-        open={Boolean(assignDate)}
-        onOpenChange={(open) => {
-          if (!open) setAssignDate(null)
-        }}
-        dateLabel={assignDateLabel}
-        workoutDate={assignDate ?? ""}
-        templates={templates}
-        formError={assignError}
-      />
+      {mode === "coach" ? (
+        <AssignWorkoutSheet
+          open={Boolean(assignDate)}
+          onOpenChange={(open) => {
+            if (!open) setAssignDate(null)
+          }}
+          dateLabel={assignDateLabel}
+          workoutDate={assignDate ?? ""}
+          templates={templates}
+          formError={assignError}
+        />
+      ) : null}
     </div>
   )
 }
