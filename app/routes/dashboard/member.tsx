@@ -9,6 +9,7 @@ import { Link, useLoaderData, useOutletContext } from "react-router"
 
 import type { Route } from "./+types/member"
 import { NutritionTargetSummary } from "~/components/nutrition-target-summary"
+import { TodayTrainingCard } from "~/components/today-training-card"
 import {
   Card,
   CardContent,
@@ -19,8 +20,16 @@ import {
 import { UserAvatar } from "~/components/user-avatar"
 import { requireRole, type SessionUser } from "~/lib/auth.server"
 import { getMemberNutritionTarget } from "../../../models/nutrition.server"
+import { getTodayTrainingForMember } from "../../../models/today-training.server"
 
 const memberSections = [
+  {
+    icon: BowlFoodIcon,
+    title: "Nutrition",
+    description: "Calculate TDEE and set daily macro nutrient targets.",
+    href: "/dashboard/member/nutrition",
+    cta: "Open nutrition",
+  },
   {
     icon: BarbellIcon,
     title: "Workouts",
@@ -34,13 +43,6 @@ const memberSections = [
     description: "Stability, mobility, and activation work from your coach.",
     href: "/dashboard/member/correctives",
     cta: "View correctives",
-  },
-  {
-    icon: BowlFoodIcon,
-    title: "Nutrition",
-    description: "Calculate TDEE and set daily macro nutrient targets.",
-    href: "/dashboard/member/nutrition",
-    cta: "Open nutrition",
   },
   {
     icon: PersonSimpleRunIcon,
@@ -60,14 +62,17 @@ const memberSections = [
 
 export async function loader({ request }: Route.LoaderArgs) {
   const user = await requireRole(request, "member")
-  const nutritionTarget = await getMemberNutritionTarget(user.id)
+  const [nutritionTarget, todayTraining] = await Promise.all([
+    getMemberNutritionTarget(user.id),
+    getTodayTrainingForMember(user.id, new Date()),
+  ])
 
-  return { nutritionTarget }
+  return { nutritionTarget, todayTraining }
 }
 
 export default function MemberDashboard() {
   const { user } = useOutletContext<{ user: SessionUser }>()
-  const { nutritionTarget } = useLoaderData<typeof loader>()
+  const { nutritionTarget, todayTraining } = useLoaderData<typeof loader>()
 
   return (
     <div className="space-y-8">
@@ -89,6 +94,15 @@ export default function MemberDashboard() {
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <TodayTrainingCard
+          item={todayTraining}
+          getWorkoutHref={(workoutId) =>
+            `/dashboard/member/workouts/${workoutId}`
+          }
+          emptyTitle="No session or workout today"
+          emptyDescription="When your coach schedules a session or assigns a workout for today, it will show up here."
+        />
+
         {memberSections.map((section) => {
           const isNutrition = section.title === "Nutrition"
 
