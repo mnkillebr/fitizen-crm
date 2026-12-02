@@ -1,6 +1,7 @@
 import {
   BarbellIcon,
   BowlFoodIcon,
+  ClipboardTextIcon,
   PersonSimpleRunIcon,
   PersonSimpleTaiChiIcon,
   UserCircleIcon,
@@ -23,6 +24,13 @@ import { getMemberNutritionTarget } from "../../../models/nutrition.server"
 import { getTodayTrainingForMember } from "../../../models/today-training.server"
 
 const memberSections = [
+  {
+    icon: ClipboardTextIcon,
+    title: "Coaching",
+    description: "Training week planner and upcoming sessions with your coach.",
+    href: "/dashboard/member/coaching",
+    cta: "Open coaching",
+  },
   {
     icon: BowlFoodIcon,
     title: "Nutrition",
