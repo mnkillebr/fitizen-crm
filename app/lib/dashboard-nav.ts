@@ -57,6 +57,12 @@ const memberNavItems: DashboardNavItem[] = [
     isActive: (pathname) => pathname === "/dashboard/member",
   },
   {
+    title: "Coaching",
+    to: "/dashboard/member/coaching",
+    icon: ClipboardTextIcon,
+    isActive: (pathname) => pathname.startsWith("/dashboard/member/coaching"),
+  },
+  {
     title: "Workouts",
     to: "/dashboard/member/workouts",
     icon: BarbellIcon,
