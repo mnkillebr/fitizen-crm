@@ -154,6 +154,7 @@ export default function CoachClientTrainingPage() {
       </div>
 
       <TrainingWeekPlanner
+        mode="coach"
         anchor={anchor}
         endDate={endDate}
         span={span}
