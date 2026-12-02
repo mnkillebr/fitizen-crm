@@ -1,9 +1,11 @@
-import { and, asc, desc, eq, gte, inArray, ne, or } from "drizzle-orm"
+import { and, asc, count, desc, eq, gte, inArray, lte, ne, or } from "drizzle-orm"
 
 import db from "../db"
+import { formatDateInputInTimeZone } from "../app/lib/calendar-time"
 import type { WorkoutBuilderPayload } from "../app/lib/workout-builder"
 import type { WorkoutLogEntryPayload } from "../app/lib/workout-log-form"
 import {
+  CalendarSession,
   Exercise,
   Workout,
   WorkoutBlock,
@@ -127,6 +129,28 @@ export type CompletedLogSummary = {
   style: WorkoutSelect["style"]
   completedAt: Date
   workoutDate: Date | null
+}
+
+export type TrainingWorkoutBlockSummary = {
+  id: string
+  name: string | null
+  orderIndex: number
+  exerciseCount: number
+}
+
+export type TrainingWorkoutSummary = {
+  id: string
+  title: string | null
+  workoutDate: Date
+  /** Local calendar day key YYYY-MM-DD for planner bucketing. */
+  dateKey: string
+  /** Session-linked meeting workout vs solo assigned workout. */
+  kind: "session" | "assigned"
+  sessionId: string | null
+  status: WorkoutSelect["status"]
+  style: WorkoutSelect["style"]
+  exerciseCount: number
+  blocks: TrainingWorkoutBlockSummary[]
 }
 
 // --- Workout CRUD ---
@@ -587,6 +611,120 @@ export async function getCoachWorkoutForClient(
   }
 
   return getWorkoutWithDetails(workoutId)
+}
+
+export async function getTrainingWorkoutsForClientInRange(
+  coachId: string,
+  memberId: string,
+  rangeStart: Date,
+  rangeEnd: Date
+): Promise<TrainingWorkoutSummary[]> {
+  const workouts = await db
+    .select({
+      id: Workout.id,
+      title: Workout.title,
+      workoutDate: Workout.workoutDate,
+      status: Workout.status,
+      style: Workout.style,
+    })
+    .from(Workout)
+    .where(
+      and(
+        eq(Workout.coachId, coachId),
+        eq(Workout.memberId, memberId),
+        ne(Workout.style, "corrective_protocol"),
+        gte(Workout.workoutDate, rangeStart),
+        lte(Workout.workoutDate, rangeEnd)
+      )
+    )
+    .orderBy(asc(Workout.workoutDate))
+
+  if (workouts.length === 0) {
+    return []
+  }
+
+  const workoutIds = workouts.map((workout) => workout.id)
+  const [blocks, linkedSessions] = await Promise.all([
+    db
+      .select({
+        id: WorkoutBlock.id,
+        workoutId: WorkoutBlock.workoutId,
+        name: WorkoutBlock.name,
+        orderIndex: WorkoutBlock.orderIndex,
+      })
+      .from(WorkoutBlock)
+      .where(inArray(WorkoutBlock.workoutId, workoutIds))
+      .orderBy(asc(WorkoutBlock.orderIndex)),
+    db
+      .select({
+        id: CalendarSession.id,
+        workoutId: CalendarSession.workoutId,
+      })
+      .from(CalendarSession)
+      .where(
+        and(
+          eq(CalendarSession.coachId, coachId),
+          eq(CalendarSession.memberId, memberId),
+          inArray(CalendarSession.workoutId, workoutIds)
+        )
+      ),
+  ])
+
+  const sessionIdByWorkoutId = new Map<string, string>()
+  for (const session of linkedSessions) {
+    if (session.workoutId) {
+      sessionIdByWorkoutId.set(session.workoutId, session.id)
+    }
+  }
+
+  const blockIds = blocks.map((block) => block.id)
+  const exerciseCounts =
+    blockIds.length === 0
+      ? []
+      : await db
+          .select({
+            blockId: WorkoutBlockExercise.blockId,
+            exerciseCount: count(),
+          })
+          .from(WorkoutBlockExercise)
+          .where(inArray(WorkoutBlockExercise.blockId, blockIds))
+          .groupBy(WorkoutBlockExercise.blockId)
+
+  const countByBlockId = new Map(
+    exerciseCounts.map((row) => [row.blockId, Number(row.exerciseCount)])
+  )
+
+  const blocksByWorkoutId = new Map<string, TrainingWorkoutBlockSummary[]>()
+  for (const block of blocks) {
+    const summary: TrainingWorkoutBlockSummary = {
+      id: block.id,
+      name: block.name,
+      orderIndex: block.orderIndex,
+      exerciseCount: countByBlockId.get(block.id) ?? 0,
+    }
+    const existing = blocksByWorkoutId.get(block.workoutId) ?? []
+    existing.push(summary)
+    blocksByWorkoutId.set(block.workoutId, existing)
+  }
+
+  const timeZone =
+    Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+
+  return workouts.map((workout) => {
+    const workoutBlocks = blocksByWorkoutId.get(workout.id) ?? []
+    const sessionId = sessionIdByWorkoutId.get(workout.id) ?? null
+    return {
+      ...workout,
+      dateKey: formatDateInputInTimeZone(workout.workoutDate, timeZone),
+      kind: sessionId ? ("session" as const) : ("assigned" as const),
+      sessionId,
+      exerciseCount: workoutBlocks.reduce(
+        (total, block) => total + block.exerciseCount,
+        0
+      ),
+      blocks: workoutBlocks,
+    }
+  })
 }
 
 export async function getUpcomingWorkoutForClient(

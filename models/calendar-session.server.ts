@@ -1,7 +1,17 @@
 import { and, asc, eq, gte, lte } from "drizzle-orm"
 
 import db from "../db"
-import { CalendarSession, CoachMember, User, Workout } from "../db/schema"
+import {
+  CalendarSession,
+  CoachMember,
+  SessionLocation,
+  User,
+  Workout,
+  WorkoutLog,
+  WorkoutStatus,
+  WorkoutStyle,
+} from "../db/schema"
+import { deleteWorkout } from "./workout.server"
 
 export type CalendarSessionRow = typeof CalendarSession.$inferSelect
 export type CalendarSessionInsert = typeof CalendarSession.$inferInsert
@@ -9,6 +19,22 @@ export type CalendarSessionInsert = typeof CalendarSession.$inferInsert
 export type CalendarSessionWithMember = CalendarSessionRow & {
   memberFirstName: string
   memberLastName: string
+}
+
+export type NextCalendarSessionForClient = {
+  id: string
+  title: string
+  description: string | null
+  startsAt: Date
+  endsAt: Date
+  durationMinutes: number
+  location: (typeof SessionLocation.enumValues)[number]
+  address: string | null
+  meetingUrl: string | null
+  workoutId: string | null
+  workoutTitle: string | null
+  workoutStyle: (typeof WorkoutStyle.enumValues)[number] | null
+  workoutStatus: (typeof WorkoutStatus.enumValues)[number] | null
 }
 
 export function listCalendarSessionsForCoachInRange(
@@ -59,6 +85,42 @@ export function getCalendarSessionForCoach(coachId: string, sessionId: string) {
       )
     )
     .limit(1)
+}
+
+export async function getNextCalendarSessionForClient(
+  coachId: string,
+  memberId: string,
+  now: Date = new Date()
+): Promise<NextCalendarSessionForClient | null> {
+  const rows = await db
+    .select({
+      id: CalendarSession.id,
+      title: CalendarSession.title,
+      description: CalendarSession.description,
+      startsAt: CalendarSession.startsAt,
+      endsAt: CalendarSession.endsAt,
+      durationMinutes: CalendarSession.durationMinutes,
+      location: CalendarSession.location,
+      address: CalendarSession.address,
+      meetingUrl: CalendarSession.meetingUrl,
+      workoutId: CalendarSession.workoutId,
+      workoutTitle: Workout.title,
+      workoutStyle: Workout.style,
+      workoutStatus: Workout.status,
+    })
+    .from(CalendarSession)
+    .leftJoin(Workout, eq(CalendarSession.workoutId, Workout.id))
+    .where(
+      and(
+        eq(CalendarSession.coachId, coachId),
+        eq(CalendarSession.memberId, memberId),
+        gte(CalendarSession.startsAt, now)
+      )
+    )
+    .orderBy(asc(CalendarSession.startsAt))
+    .limit(1)
+
+  return rows[0] ?? null
 }
 
 export async function assertMemberBelongsToCoach(
@@ -146,6 +208,12 @@ export async function updateCalendarSession(
 }
 
 export async function deleteCalendarSession(coachId: string, sessionId: string) {
+  const existing = await getCalendarSessionForCoach(coachId, sessionId)
+  const session = existing[0]
+  if (!session) return null
+
+  const linkedWorkoutId = session.workoutId
+
   const [row] = await db
     .delete(CalendarSession)
     .where(
@@ -155,5 +223,42 @@ export async function deleteCalendarSession(coachId: string, sessionId: string) 
       )
     )
     .returning()
+
+  if (linkedWorkoutId) {
+    const workouts = await db
+      .select({
+        id: Workout.id,
+        status: Workout.status,
+      })
+      .from(Workout)
+      .where(
+        and(
+          eq(Workout.id, linkedWorkoutId),
+          eq(Workout.coachId, coachId),
+          eq(Workout.memberId, session.memberId)
+        )
+      )
+      .limit(1)
+    const workout = workouts[0]
+    if (
+      workout &&
+      (workout.status === "scheduled" || workout.status === "in_progress")
+    ) {
+      const completedLogs = await db
+        .select({ id: WorkoutLog.id })
+        .from(WorkoutLog)
+        .where(
+          and(
+            eq(WorkoutLog.workoutId, workout.id),
+            eq(WorkoutLog.status, "completed")
+          )
+        )
+        .limit(1)
+      if (completedLogs.length === 0) {
+        await deleteWorkout(workout.id)
+      }
+    }
+  }
+
   return row
 }
