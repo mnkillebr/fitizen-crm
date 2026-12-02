@@ -1,0 +1,2 @@
+ALTER TABLE "Workout" ADD COLUMN "createdById" uuid;--> statement-breakpoint
+ALTER TABLE "Workout" ADD CONSTRAINT "Workout_createdById_User_id_fk" FOREIGN KEY ("createdById") REFERENCES "public"."User"("id") ON DELETE set null ON UPDATE cascade;

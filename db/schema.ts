@@ -232,6 +232,11 @@ export const Workout = pgTable('Workout', {
   memberId: uuid('memberId')
     .notNull()
     .references(() => User.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  /** Set when a member creates an ad-hoc workout; null for coach-assigned. */
+  createdById: uuid('createdById').references(() => User.id, {
+    onDelete: 'set null',
+    onUpdate: 'cascade',
+  }),
   workoutDate: timestamp('workoutDate', { precision: 3 }).notNull(),
   style: WorkoutStyle('style').notNull(),
   status: WorkoutStatus('status').notNull().default('scheduled'),
@@ -723,6 +728,11 @@ export const WorkoutRelations = relations(Workout, ({ one, many }) => ({
     fields: [Workout.memberId],
     references: [User.id],
     relationName: 'workoutMember',
+  }),
+  createdBy: one(User, {
+    fields: [Workout.createdById],
+    references: [User.id],
+    relationName: 'workoutCreatedBy',
   }),
   blocks: many(WorkoutBlock),
   logs: many(WorkoutLog),
