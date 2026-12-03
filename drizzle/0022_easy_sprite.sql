@@ -1,8 +1,4 @@
 CREATE TYPE "public"."SessionLocation" AS ENUM('in_person', 'phone', 'video_call');--> statement-breakpoint
-ALTER TYPE "public"."ExerciseEquipment" ADD VALUE 'dowel';--> statement-breakpoint
-ALTER TYPE "public"."ExerciseEquipment" ADD VALUE 'plate';--> statement-breakpoint
-ALTER TYPE "public"."WorkoutBlockType" ADD VALUE 'straight_set';--> statement-breakpoint
-ALTER TYPE "public"."WorkoutStyle" ADD VALUE 'corrective_protocol';--> statement-breakpoint
 CREATE TABLE "AvailabilityDay" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"scheduleId" uuid NOT NULL,
