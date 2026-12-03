@@ -40,7 +40,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   }
 
   if (log.status !== "completed") {
-    throw redirect("/dashboard/member/workouts")
+    throw redirect("/dashboard/member/coaching")
   }
 
   const logWithEntries = await getWorkoutLogWithEntries(params.logId)

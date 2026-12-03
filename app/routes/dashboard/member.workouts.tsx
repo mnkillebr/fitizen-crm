@@ -87,9 +87,9 @@ export default function MemberWorkouts() {
     <div className="space-y-8">
       <div>
         <Button variant="ghost" size="sm" className="-ml-2 mb-4" asChild>
-          <Link to="/dashboard/member">
+          <Link to="/dashboard/member/coaching">
             <ArrowLeftIcon />
-            Back to dashboard
+            Back to coaching
           </Link>
         </Button>
 

@@ -26,7 +26,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   }
 
   if (workout.status === "completed" || workout.status === "no_show") {
-    throw redirect("/dashboard/member/workouts")
+    throw redirect("/dashboard/member/coaching")
   }
 
   return { workout }
@@ -39,9 +39,9 @@ export default function MemberWorkoutPreview() {
     <div className="space-y-8">
       <div>
         <Button variant="ghost" size="sm" className="-ml-2 mb-4" asChild>
-          <Link to="/dashboard/member/workouts">
+          <Link to="/dashboard/member/coaching">
             <ArrowLeftIcon />
-            Back to workouts
+            Back to coaching
           </Link>
         </Button>
 

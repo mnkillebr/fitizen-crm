@@ -96,7 +96,7 @@ export default function MemberCoachingPage() {
       </div>
 
       <p className="text-sm text-muted-foreground">
-        Prefer the classic workouts list?{" "}
+        Prefer the classic workouts layout?{" "}
         <Link
           to="/dashboard/member/workouts"
           className="font-medium text-primary underline-offset-4 hover:underline"
