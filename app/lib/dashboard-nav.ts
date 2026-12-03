@@ -63,25 +63,23 @@ const memberNavItems: DashboardNavItem[] = [
     isActive: (pathname) => pathname.startsWith("/dashboard/member/coaching"),
   },
   {
-    title: "Workouts",
-    to: "/dashboard/member/workouts",
-    icon: BarbellIcon,
-    isActive: (pathname) =>
-      pathname.startsWith("/dashboard/member/workouts") ||
-      pathname.startsWith("/dashboard/member/workout-log"),
-  },
-  {
-    title: "Correctives",
-    to: "/dashboard/member/correctives",
-    icon: PersonSimpleTaiChiIcon,
-    isActive: (pathname) => pathname.startsWith("/dashboard/member/correctives"),
-  },
-  {
     title: "Nutrition",
     to: "/dashboard/member/nutrition",
     icon: BowlFoodIcon,
     isActive: (pathname) => pathname.startsWith("/dashboard/member/nutrition"),
   },
+  {
+    title: "Trends",
+    to: "/dashboard/member/trends",
+    icon: BarbellIcon,
+    isActive: (pathname) => pathname.startsWith("/dashboard/member/trends"),
+  },
+  // {
+  //   title: "Correctives",
+  //   to: "/dashboard/member/correctives",
+  //   icon: PersonSimpleTaiChiIcon,
+  //   isActive: (pathname) => pathname.startsWith("/dashboard/member/correctives"),
+  // },
   {
     title: "Body Comp",
     to: "/dashboard/member/composition",

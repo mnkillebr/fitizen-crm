@@ -36,6 +36,7 @@ export default [
     route("member/workouts/:workoutId", "routes/dashboard/member.workouts.$workoutId.tsx"),
     route("member/workout-log/:logId", "routes/dashboard/member.workout-log.$logId.tsx"),
     route("member/workouts", "routes/dashboard/member.workouts.tsx"),
+    route("member/trends", "routes/dashboard/member.trends.tsx"),
     route("member/coaching/training/new", "routes/dashboard/member.coaching.training.new.tsx"),
     route("member/coaching/training/:workoutId/edit", "routes/dashboard/member.coaching.training.$workoutId.edit.tsx"),
     route("member/coaching/training", "routes/dashboard/member.coaching.training.tsx"),
