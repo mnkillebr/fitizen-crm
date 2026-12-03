@@ -13,6 +13,14 @@ import {
   getTrainingWorkoutsForMemberInRange,
   listCalendarSessionsForMemberInRange,
 } from "../../../models/member-coaching.server"
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+} from "~/components/ui/card"
+import { PersonSimpleTaiChiIcon } from "@phosphor-icons/react"
 
 export async function loader({ request }: Route.LoaderArgs) {
   const user = await requireRole(request, "member")
@@ -51,7 +59,7 @@ export default function MemberCoachingPage() {
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <TrainingWeekPreviewCard
           days={days}
           workouts={workouts}
@@ -65,6 +73,26 @@ export default function MemberCoachingPage() {
             `/dashboard/member/coaching/sessions/${sessionId}`
           }
         />
+        <Link
+          key="Corrective Protocol"
+          to="/dashboard/member/correctives"
+          className="rounded-xl transition-colors hover:bg-muted/30"
+        >
+          <Card className="h-full transition-colors hover:border-primary/40">
+            <CardHeader>
+              <PersonSimpleTaiChiIcon className="size-5 text-primary" />
+              <CardTitle className="text-lg">Corrective Protocol</CardTitle>
+              <CardDescription>
+                Stability, mobility, and activation work from your coach.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <p className="text-xs font-medium text-primary">
+                View correctives
+              </p>
+            </CardContent>
+          </Card>
+        </Link>
       </div>
 
       <p className="text-sm text-muted-foreground">
