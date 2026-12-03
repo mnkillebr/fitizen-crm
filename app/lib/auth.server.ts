@@ -47,11 +47,22 @@ export async function getSessionUser(
   }
 }
 
+export function getSignInUrl(request: Request): string {
+  const url = new URL(request.url)
+  const redirectTo = `${url.pathname}${url.search}`
+
+  if (redirectTo === "/sign-in" || redirectTo.startsWith("/sign-in?")) {
+    return "/sign-in"
+  }
+
+  return `/sign-in?redirectTo=${encodeURIComponent(redirectTo)}`
+}
+
 export async function requireUser(request: Request): Promise<SessionUser> {
   const user = await getSessionUser(request)
 
   if (!user) {
-    throw redirect("/sign-in")
+    throw redirect(getSignInUrl(request))
   }
 
   return user

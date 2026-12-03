@@ -53,3 +53,15 @@ export function parseGoogleSignInError(
     ? (value as GoogleSignInErrorCode)
     : null
 }
+
+/** Relative in-app paths only — blocks open redirects (`//evil.com`, absolute URLs). */
+export function safeRedirectTo(
+  value: string | null | undefined,
+  fallback = "/dashboard"
+): string {
+  if (!value || !value.startsWith("/") || value.startsWith("//")) {
+    return fallback
+  }
+
+  return value
+}

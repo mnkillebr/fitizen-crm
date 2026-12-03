@@ -18,6 +18,7 @@ export type OAuthStatePayload = {
   exp: number
   nonce: string
   inviteId?: string
+  redirectTo?: string
 }
 
 export type GoogleUserProfile = {
@@ -89,6 +90,13 @@ function decodeStatePayload(encoded: string): OAuthStatePayload | null {
       return null
     }
 
+    if (
+      parsed.redirectTo !== undefined &&
+      typeof parsed.redirectTo !== "string"
+    ) {
+      return null
+    }
+
     return parsed
   } catch {
     return null
@@ -130,13 +138,15 @@ function formatGoogleOAuthError(error: unknown): Error {
 
 export function createGoogleOAuthState(
   role: SignInRole,
-  inviteId?: string
+  inviteId?: string,
+  redirectTo?: string
 ): string {
   const payload: OAuthStatePayload = {
     role,
     exp: Date.now() + STATE_TTL_MS,
     nonce: randomUUID(),
     ...(inviteId ? { inviteId } : {}),
+    ...(redirectTo ? { redirectTo } : {}),
   }
   const encoded = encodeStatePayload(payload)
 

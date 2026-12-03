@@ -1,6 +1,7 @@
 import { redirect } from "react-router"
 
 import type { Route } from "./+types/auth.google.callback"
+import { safeRedirectTo } from "~/lib/sign-in"
 import {
   exchangeGoogleAuthCode,
   verifyGoogleOAuthState,
@@ -39,7 +40,8 @@ function outcomeToError(outcome: SignInAttemptOutcomeValue): GoogleSignInErrorCo
 
 async function createSignedInRedirect(
   request: Request,
-  user: { id: string; role: SignInRole }
+  user: { id: string; role: SignInRole },
+  redirectTo?: string
 ) {
   const session = await getSession(request.headers.get("cookie"))
   session.set("userId", user.id)
@@ -48,7 +50,7 @@ async function createSignedInRedirect(
   session.unset("inviteId")
   session.unset("inviteRole")
 
-  return redirect("/dashboard", {
+  return redirect(safeRedirectTo(redirectTo), {
     headers: {
       "Set-Cookie": await commitSession(session),
     },
@@ -58,7 +60,8 @@ async function createSignedInRedirect(
 async function linkGoogleProfileAndSignIn(
   request: Request,
   user: { id: string; role: SignInRole },
-  profile: GoogleUserProfile
+  profile: GoogleUserProfile,
+  redirectTo?: string
 ) {
   await appendGoogleProfileToUser({
     userId: user.id,
@@ -69,7 +72,7 @@ async function linkGoogleProfileAndSignIn(
     verifiedEmail: profile.verifiedEmail,
   })
 
-  return createSignedInRedirect(request, user)
+  return createSignedInRedirect(request, user, redirectTo)
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -92,7 +95,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     return redirect("/sign-in?error=google_invalid_state")
   }
 
-  const { role, inviteId } = oauthState
+  const { role, inviteId, redirectTo } = oauthState
 
   try {
     const authResult = await exchangeGoogleAuthCode(code, role)
@@ -103,7 +106,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     const existingUser = userData[0]
 
     if (existingUser?.id) {
-      return createSignedInRedirect(request, existingUser)
+      return createSignedInRedirect(request, existingUser, redirectTo)
     }
 
     // Seeded users (e.g. admin) exist before any GoogleProfile row.
@@ -115,7 +118,12 @@ export async function loader({ request }: Route.LoaderArgs) {
       const existingProfiles = await getGoogleProfileByUserId(userByEmail.id)
 
       if (existingProfiles.length === 0) {
-        return linkGoogleProfileAndSignIn(request, userByEmail, authResult.profile)
+        return linkGoogleProfileAndSignIn(
+          request,
+          userByEmail,
+          authResult.profile,
+          redirectTo
+        )
       }
 
       await logSignInAttempt({

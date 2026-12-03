@@ -26,10 +26,24 @@ import {
   googleSignInErrorMessages,
   parseGoogleSignInError,
   parseSignInRole,
+  safeRedirectTo,
   signInRoleLabels,
   type SignInRole,
 } from "~/lib/sign-in"
 import { cn } from "~/lib/utils"
+
+function getRedirectToParam(searchParams: URLSearchParams): string | undefined {
+  const value = searchParams.get("redirectTo")
+  if (!value) return undefined
+  const safe = safeRedirectTo(value, "")
+  return safe || undefined
+}
+
+function signInPath(role: SignInRole, redirectTo?: string): string {
+  const params = new URLSearchParams({ role })
+  if (redirectTo) params.set("redirectTo", redirectTo)
+  return `/sign-in?${params.toString()}`
+}
 
 export async function loader({ request }: Route.LoaderArgs) {
   const pendingInvite = await getPendingInvite(request)
@@ -44,7 +58,15 @@ export async function action({ request }: Route.ActionArgs) {
   if (intent === "google") {
     const pendingInvite = await getPendingInvite(request)
     const role = pendingInvite?.role ?? parseSignInRole(formData.get("role")?.toString() ?? null)
-    const state = createGoogleOAuthState(role, pendingInvite?.inviteId)
+    const redirectTo = safeRedirectTo(
+      formData.get("redirectTo")?.toString(),
+      ""
+    )
+    const state = createGoogleOAuthState(
+      role,
+      pendingInvite?.inviteId,
+      redirectTo || undefined
+    )
 
     return redirect(getGoogleAuthorizationUrl(state))
   }
@@ -75,6 +97,7 @@ export default function SignIn() {
   const { pendingInvite } = useLoaderData<typeof loader>()
   const [searchParams] = useSearchParams()
   const role: SignInRole = pendingInvite?.role ?? parseSignInRole(searchParams.get("role"))
+  const redirectTo = getRedirectToParam(searchParams)
   const googleSignInError = parseGoogleSignInError(searchParams.get("error"))
 
   const [email, setEmail] = useState("")
@@ -98,6 +121,7 @@ export default function SignIn() {
     const formData = new FormData()
     formData.set("intent", "google")
     formData.set("role", role)
+    if (redirectTo) formData.set("redirectTo", redirectTo)
     void submit(formData, { method: "post" })
   }
 
@@ -142,7 +166,7 @@ export default function SignIn() {
                 {(["coach", "member"] as const).map((option) => (
                   <Link
                     key={option}
-                    to={`/sign-in?role=${option}`}
+                    to={signInPath(option, redirectTo)}
                     className={cn(
                       "rounded-md px-3 py-2 text-center text-sm font-medium transition-colors",
                       role === option
