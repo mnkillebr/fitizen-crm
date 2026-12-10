@@ -16,6 +16,10 @@ import {
 import {
   exerciseEquipmentLabels,
   exerciseEquipmentValues,
+  exerciseMovementPatternLabels,
+  exerciseMovementPatternValues,
+  exerciseMovementRoleLabels,
+  exerciseMovementRoleValues,
   exerciseMuscleGroupLabels,
   exerciseMuscleGroupValues,
   exercisePlaneOfMotionLabels,
@@ -135,6 +139,52 @@ export function ExercisesFilters({ filters }: ExercisesFiltersProps) {
                 {exerciseSupportValues.map((value) => (
                   <SelectItem key={value} value={value}>
                     {exerciseSupportLabels[value]}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="exercise-catalog-role">Movement role</Label>
+          <Select
+            name="movementRole"
+            defaultValue={filters.movementRole ?? ALL}
+          >
+            <SelectTrigger id="exercise-catalog-role" className="w-full">
+              <SelectValue placeholder="All" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectLabel>Movement role</SelectLabel>
+                <SelectItem value={ALL}>All</SelectItem>
+                {exerciseMovementRoleValues.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {exerciseMovementRoleLabels[value]}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="exercise-catalog-pattern">Movement pattern</Label>
+          <Select
+            name="movementPattern"
+            defaultValue={filters.movementPattern ?? ALL}
+          >
+            <SelectTrigger id="exercise-catalog-pattern" className="w-full">
+              <SelectValue placeholder="All" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectLabel>Movement pattern</SelectLabel>
+                <SelectItem value={ALL}>All</SelectItem>
+                {exerciseMovementPatternValues.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {exerciseMovementPatternLabels[value]}
                   </SelectItem>
                 ))}
               </SelectGroup>

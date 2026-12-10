@@ -2,6 +2,10 @@ import type { ExerciseSelect } from "../../models/exercise.server"
 import {
   exerciseEquipmentLabels,
   exerciseEquipmentValues,
+  exerciseMovementPatternLabels,
+  exerciseMovementPatternValues,
+  exerciseMovementRoleLabels,
+  exerciseMovementRoleValues,
   exerciseMuscleGroupLabels,
   exerciseMuscleGroupValues,
   exercisePlaneOfMotionLabels,
@@ -35,6 +39,10 @@ type ExerciseFormFieldsProps = {
       | "support"
       | "equipment"
       | "muscleGroup"
+      | "movementRole"
+      | "movementPattern"
+      | "isBaseline"
+      | "tags"
     >
   >
   fieldErrors?: ExerciseFormFieldErrors
@@ -170,6 +178,94 @@ export function ExerciseFormFields({
             <p className="text-xs text-destructive">{fieldErrors.equipment}</p>
           ) : null}
         </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="movementRole">Movement role</Label>
+          <Select
+            name="movementRole"
+            defaultValue={defaultValues?.movementRole ?? "strength"}
+            required
+            aria-invalid={fieldErrors?.movementRole ? true : undefined}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue placeholder="Select role" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectLabel>Select role</SelectLabel>
+                {exerciseMovementRoleValues.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {exerciseMovementRoleLabels[value]}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          {fieldErrors?.movementRole ? (
+            <p className="text-xs text-destructive">{fieldErrors.movementRole}</p>
+          ) : null}
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="movementPattern">Movement pattern</Label>
+          <Select
+            name="movementPattern"
+            defaultValue={defaultValues?.movementPattern ?? "other"}
+            required
+            aria-invalid={fieldErrors?.movementPattern ? true : undefined}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue placeholder="Select pattern" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectLabel>Select pattern</SelectLabel>
+                {exerciseMovementPatternValues.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {exerciseMovementPatternLabels[value]}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          {fieldErrors?.movementPattern ? (
+            <p className="text-xs text-destructive">
+              {fieldErrors.movementPattern}
+            </p>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <input
+          id="isBaseline"
+          name="isBaseline"
+          type="checkbox"
+          value="true"
+          defaultChecked={defaultValues?.isBaseline ?? false}
+          className="size-4 rounded border border-input"
+        />
+        <Label htmlFor="isBaseline" className="font-normal">
+          Baseline / entry-level progression
+        </Label>
+      </div>
+
+      <div className="space-y-2">
+        <Label htmlFor="tags">Tags (optional)</Label>
+        <Input
+          id="tags"
+          name="tags"
+          defaultValue={(defaultValues?.tags ?? []).join(", ")}
+          placeholder="golf, rotational, hip_mobility"
+          aria-invalid={fieldErrors?.tags ? true : undefined}
+        />
+        {fieldErrors?.tags ? (
+          <p className="text-xs text-destructive">{fieldErrors.tags}</p>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Comma-separated labels used for sport and emphasis matching.
+          </p>
+        )}
       </div>
 
       <div className="space-y-2">
