@@ -43,6 +43,10 @@ export async function action({ request }: Route.ActionArgs) {
     planeOfMotion: parsed.data.planeOfMotion,
     support: parsed.data.support,
     equipment: parsed.data.equipment,
+    movementRole: parsed.data.movementRole,
+    movementPattern: parsed.data.movementPattern,
+    isBaseline: parsed.data.isBaseline,
+    tags: parsed.data.tags,
   })
 
   throw redirect("/dashboard/exercises")
