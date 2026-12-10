@@ -6,6 +6,8 @@ import {
   WorkoutLog,
   WorkoutLogEntry,
   type ExerciseEquipmentValue,
+  type ExerciseMovementPatternValue,
+  type ExerciseMovementRoleValue,
   type ExercisePlaneOfMotionValue,
   type ExerciseSupportValue,
   type ExerciseMuscleGroupValue,
@@ -13,6 +15,8 @@ import {
 
 export type {
   ExerciseEquipmentValue,
+  ExerciseMovementPatternValue,
+  ExerciseMovementRoleValue,
   ExercisePlaneOfMotionValue,
   ExerciseSupportValue,
   ExerciseMuscleGroupValue,
@@ -30,6 +34,10 @@ export type ExerciseFormInput = {
   planeOfMotion: ExercisePlaneOfMotionValue
   support: ExerciseSupportValue
   equipment: ExerciseEquipmentValue
+  movementRole: ExerciseMovementRoleValue
+  movementPattern: ExerciseMovementPatternValue
+  isBaseline: boolean
+  tags: string[]
 }
 
 export type ExerciseUpdate = Partial<
@@ -42,6 +50,10 @@ export type ExerciseUpdate = Partial<
     | "planeOfMotion"
     | "support"
     | "equipment"
+    | "movementRole"
+    | "movementPattern"
+    | "isBaseline"
+    | "tags"
     | "isSystem"
     | "createdById"
   >
@@ -71,6 +83,8 @@ export type CoachExerciseFilters = {
   planeOfMotion?: ExercisePlaneOfMotionValue
   support?: ExerciseSupportValue
   equipment?: ExerciseEquipmentValue
+  movementRole?: ExerciseMovementRoleValue
+  movementPattern?: ExerciseMovementPatternValue
 }
 
 export type CoachExerciseListPage = {
@@ -105,6 +119,14 @@ function coachExerciseWhere(coachId: string, filters?: CoachExerciseFilters) {
     conditions.push(eq(Exercise.equipment, filters.equipment))
   }
 
+  if (filters?.movementRole) {
+    conditions.push(eq(Exercise.movementRole, filters.movementRole))
+  }
+
+  if (filters?.movementPattern) {
+    conditions.push(eq(Exercise.movementPattern, filters.movementPattern))
+  }
+
   return and(...conditions)
 }
 
@@ -129,6 +151,10 @@ export function createCoachExercise(coachId: string, input: ExerciseFormInput) {
     planeOfMotion: input.planeOfMotion,
     support: input.support,
     equipment: input.equipment,
+    movementRole: input.movementRole,
+    movementPattern: input.movementPattern,
+    isBaseline: input.isBaseline,
+    tags: input.tags,
     isSystem: false,
     createdById: coachId,
   })
@@ -341,6 +367,10 @@ export async function updateCoachExercise(
     planeOfMotion: input.planeOfMotion,
     support: input.support,
     equipment: input.equipment,
+    movementRole: input.movementRole,
+    movementPattern: input.movementPattern,
+    isBaseline: input.isBaseline,
+    tags: input.tags,
   })
 }
 
