@@ -169,6 +169,20 @@
       "when": 1796220000000,
       "tag": "0023_workout_created_by",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796300000000,
+      "tag": "0024_exercise_taxonomy",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796301000000,
+      "tag": "0025_training_program",
+      "breakpoints": true
     }
   ]
 }

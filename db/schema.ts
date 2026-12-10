@@ -1,4 +1,4 @@
-import { boolean, integer, pgEnum, pgTable, real, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
+import { boolean, integer, jsonb, pgEnum, pgTable, real, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
 import { relations } from 'drizzle-orm';
 
 export const Role = pgEnum('Role', ['coach', 'member'])
@@ -106,6 +106,53 @@ export const ExerciseSwapReason = pgEnum('ExerciseSwapReason', [
   'client_needs_progression',
 ])
 
+/** Session-phase role for program generation (prep / power / strength / cardio). */
+export const ExerciseMovementRole = pgEnum('ExerciseMovementRole', [
+  'prep',
+  'power',
+  'strength',
+  'cardio',
+])
+
+/** Movement pattern taxonomy used for day themes and candidate pools. */
+export const ExerciseMovementPattern = pgEnum('ExerciseMovementPattern', [
+  'knee_dominant',
+  'hip_dominant',
+  'horizontal_press',
+  'vertical_press',
+  'horizontal_pull',
+  'vertical_pull',
+  'anti_extension',
+  'anti_rotation',
+  'anti_flexion',
+  'anti_lateral_flexion',
+  'carry',
+  'motor_control',
+  'ladder',
+  'plyometric',
+  'mobility',
+  'arms',
+  'cardio',
+  'other',
+])
+
+export const TrainingProgramStatus = pgEnum('TrainingProgramStatus', [
+  'draft',
+  'active',
+  'archived',
+])
+
+export const TrainingProgramGenerationMode = pgEnum('TrainingProgramGenerationMode', [
+  'fresh',
+  'continue',
+])
+
+export const TrainingExperienceBand = pgEnum('TrainingExperienceBand', [
+  'returning',
+  'intermediate',
+  'advanced',
+])
+
 /** Biological sex used by Mifflin–St Jeor (male/female only). */
 export const NutritionSex = pgEnum('NutritionSex', ['male', 'female'])
 
@@ -138,6 +185,16 @@ export type ExerciseSupportValue = (typeof ExerciseSupport.enumValues)[number]
 export type ExerciseMuscleGroupValue = (typeof ExerciseMuscleGroup.enumValues)[number]
 export type ExerciseEquipmentValue = (typeof ExerciseEquipment.enumValues)[number]
 export type ExerciseSwapReasonValue = (typeof ExerciseSwapReason.enumValues)[number]
+export type ExerciseMovementRoleValue =
+  (typeof ExerciseMovementRole.enumValues)[number]
+export type ExerciseMovementPatternValue =
+  (typeof ExerciseMovementPattern.enumValues)[number]
+export type TrainingProgramStatusValue =
+  (typeof TrainingProgramStatus.enumValues)[number]
+export type TrainingProgramGenerationModeValue =
+  (typeof TrainingProgramGenerationMode.enumValues)[number]
+export type TrainingExperienceBandValue =
+  (typeof TrainingExperienceBand.enumValues)[number]
 
 export const User = pgTable('User', {
 	id: uuid('id').primaryKey().defaultRandom(),
@@ -208,6 +265,16 @@ export const Exercise = pgTable('Exercise', {
   muscleGroup: ExerciseMuscleGroup('muscleGroup').notNull(),
   /** Primary equipment used to perform the movement. */
   equipment: ExerciseEquipment('equipment').notNull(),
+  /** Session-phase role for program generation. */
+  movementRole: ExerciseMovementRole('movementRole').notNull().default('strength'),
+  /** Movement pattern used for day themes and candidate pools. */
+  movementPattern: ExerciseMovementPattern('movementPattern')
+    .notNull()
+    .default('other'),
+  /** Entry-level / baseline progression marker from CFSC sheet. */
+  isBaseline: boolean('isBaseline').notNull().default(false),
+  /** Soft labels for sport/emphasis matching (e.g. golf, rotational). */
+  tags: text('tags').array().notNull().default([]),
   /**
    * Shared library exercises visible to every coach.
    * Coach-created rows keep `isSystem = false` and are scoped by `createdById`.
@@ -244,6 +311,71 @@ export const Workout = pgTable('Workout', {
   notes: text('notes'),
   createdAt: timestamp('createdAt', { precision: 3 }).notNull().defaultNow(),
   updatedAt: timestamp('updatedAt', { precision: 3 }).notNull(),
+})
+
+/** Reusable training questionnaire defaults for a member. */
+export const MemberTrainingPrefs = pgTable('MemberTrainingPrefs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  memberId: uuid('memberId')
+    .notNull()
+    .unique()
+    .references(() => User.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  frequency: integer('frequency').notNull().default(3),
+  sessionMinutes: integer('sessionMinutes').notNull().default(60),
+  splitKey: text('splitKey').notNull().default('push_pull_legs'),
+  sport: text('sport'),
+  emphasisMuscleGroup: ExerciseMuscleGroup('emphasisMuscleGroup'),
+  weeklyCardioMinutes: integer('weeklyCardioMinutes').notNull().default(60),
+  experienceBand: TrainingExperienceBand('experienceBand')
+    .notNull()
+    .default('intermediate'),
+  /** Preferred training weekdays as 0=Sun..6=Sat (JS getDay). */
+  preferredWeekdays: integer('preferredWeekdays').array().notNull().default([]),
+  createdAt: timestamp('createdAt', { precision: 3 }).notNull().defaultNow(),
+  updatedAt: timestamp('updatedAt', { precision: 3 }).notNull(),
+})
+
+/**
+ * A 4-week mesocycle block generated (or continued) for a client.
+ * Rolling weeks 5+ are new rows chained via `priorProgramId`.
+ */
+export const TrainingProgram = pgTable('TrainingProgram', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  coachId: uuid('coachId')
+    .notNull()
+    .references(() => User.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  memberId: uuid('memberId')
+    .notNull()
+    .references(() => User.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  startDate: timestamp('startDate', { precision: 3 }).notNull(),
+  weeks: integer('weeks').notNull().default(4),
+  status: TrainingProgramStatus('status').notNull().default('draft'),
+  generationMode: TrainingProgramGenerationMode('generationMode')
+    .notNull()
+    .default('fresh'),
+  priorProgramId: uuid('priorProgramId'),
+  /** Snapshot of questionnaire answers at generation time. */
+  questionnaire: jsonb('questionnaire').notNull().default({}),
+  /** Draft workout payloads before commit (JSON). Cleared or ignored after active. */
+  draftPayload: jsonb('draftPayload'),
+  createdAt: timestamp('createdAt', { precision: 3 }).notNull().defaultNow(),
+  updatedAt: timestamp('updatedAt', { precision: 3 }).notNull(),
+})
+
+/** Links a committed program to its scheduled Workout rows. */
+export const TrainingProgramWorkout = pgTable('TrainingProgramWorkout', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  programId: uuid('programId')
+    .notNull()
+    .references(() => TrainingProgram.id, {
+      onDelete: 'cascade',
+      onUpdate: 'cascade',
+    }),
+  workoutId: uuid('workoutId')
+    .notNull()
+    .references(() => Workout.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+  weekIndex: integer('weekIndex').notNull(),
+  dayIndex: integer('dayIndex').notNull(),
 })
 
 /**
@@ -630,7 +762,63 @@ export const UserRelations = relations(User, ({ one, many }) => ({
     relationName: 'availabilityScheduleCoach',
   }),
   blockedTimes: many(BlockedTime, { relationName: 'blockedTimeCoach' }),
+  trainingPrefs: one(MemberTrainingPrefs, {
+    fields: [User.id],
+    references: [MemberTrainingPrefs.memberId],
+  }),
+  coachedTrainingPrograms: many(TrainingProgram, {
+    relationName: 'trainingProgramCoach',
+  }),
+  memberTrainingPrograms: many(TrainingProgram, {
+    relationName: 'trainingProgramMember',
+  }),
 }));
+
+export const MemberTrainingPrefsRelations = relations(
+  MemberTrainingPrefs,
+  ({ one }) => ({
+    member: one(User, {
+      fields: [MemberTrainingPrefs.memberId],
+      references: [User.id],
+    }),
+  })
+)
+
+export const TrainingProgramRelations = relations(
+  TrainingProgram,
+  ({ one, many }) => ({
+    coach: one(User, {
+      fields: [TrainingProgram.coachId],
+      references: [User.id],
+      relationName: 'trainingProgramCoach',
+    }),
+    member: one(User, {
+      fields: [TrainingProgram.memberId],
+      references: [User.id],
+      relationName: 'trainingProgramMember',
+    }),
+    priorProgram: one(TrainingProgram, {
+      fields: [TrainingProgram.priorProgramId],
+      references: [TrainingProgram.id],
+      relationName: 'trainingProgramPrior',
+    }),
+    programWorkouts: many(TrainingProgramWorkout),
+  })
+)
+
+export const TrainingProgramWorkoutRelations = relations(
+  TrainingProgramWorkout,
+  ({ one }) => ({
+    program: one(TrainingProgram, {
+      fields: [TrainingProgramWorkout.programId],
+      references: [TrainingProgram.id],
+    }),
+    workout: one(Workout, {
+      fields: [TrainingProgramWorkout.workoutId],
+      references: [Workout.id],
+    }),
+  })
+)
 
 export const MemberProfileRelations = relations(MemberProfile, ({ one }) => ({
   user: one(User, {
@@ -737,6 +925,7 @@ export const WorkoutRelations = relations(Workout, ({ one, many }) => ({
   blocks: many(WorkoutBlock),
   logs: many(WorkoutLog),
   calendarSessions: many(CalendarSession),
+  programLinks: many(TrainingProgramWorkout),
 }));
 
 export const SessionTypeRelations = relations(SessionType, ({ one, many }) => ({
