@@ -1,5 +1,7 @@
 import {
   exerciseEquipmentValues,
+  exerciseMovementPatternValues,
+  exerciseMovementRoleValues,
   exerciseMuscleGroupValues,
   exercisePlaneOfMotionValues,
   exerciseSupportValues,
@@ -7,6 +9,8 @@ import {
 import type {
   CoachExerciseFilters,
   ExerciseEquipmentValue,
+  ExerciseMovementPatternValue,
+  ExerciseMovementRoleValue,
   ExerciseMuscleGroupValue,
   ExercisePlaneOfMotionValue,
   ExerciseSupportValue,
@@ -55,6 +59,14 @@ export function parseCoachExerciseListParams(
       searchParams.get("equipment"),
       exerciseEquipmentValues
     ),
+    movementRole: parseEnumValue<ExerciseMovementRoleValue>(
+      searchParams.get("movementRole"),
+      exerciseMovementRoleValues
+    ),
+    movementPattern: parseEnumValue<ExerciseMovementPatternValue>(
+      searchParams.get("movementPattern"),
+      exerciseMovementPatternValues
+    ),
   }
 
   const rawPage = Number.parseInt(searchParams.get("page") ?? "1", 10)
@@ -69,7 +81,9 @@ export function hasActiveExerciseFilters(filters: CoachExerciseFilters) {
       filters.muscleGroup ||
       filters.planeOfMotion ||
       filters.support ||
-      filters.equipment
+      filters.equipment ||
+      filters.movementRole ||
+      filters.movementPattern
   )
 }
 
@@ -101,6 +115,14 @@ export function createExerciseListSearchParams(
       updates.equipment !== undefined
         ? updates.equipment
         : currentFilters.equipment,
+    movementRole:
+      updates.movementRole !== undefined
+        ? updates.movementRole
+        : currentFilters.movementRole,
+    movementPattern:
+      updates.movementPattern !== undefined
+        ? updates.movementPattern
+        : currentFilters.movementPattern,
   }
 
   if (filters.search?.trim()) {
@@ -121,6 +143,14 @@ export function createExerciseListSearchParams(
 
   if (filters.equipment) {
     next.set("equipment", filters.equipment)
+  }
+
+  if (filters.movementRole) {
+    next.set("movementRole", filters.movementRole)
+  }
+
+  if (filters.movementPattern) {
+    next.set("movementPattern", filters.movementPattern)
   }
 
   if (updates.page != null && updates.page > 1) {

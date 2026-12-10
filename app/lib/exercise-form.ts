@@ -2,10 +2,14 @@ import { z } from "zod"
 
 import {
   ExerciseEquipment,
+  ExerciseMovementPattern,
+  ExerciseMovementRole,
   ExercisePlaneOfMotion,
   ExerciseSupport,
   ExerciseMuscleGroup,
   type ExerciseEquipmentValue,
+  type ExerciseMovementPatternValue,
+  type ExerciseMovementRoleValue,
   type ExercisePlaneOfMotionValue,
   type ExerciseMuscleGroupValue,
   type ExerciseSupportValue,
@@ -22,10 +26,18 @@ export const exerciseSupportValues =
 export const exerciseEquipmentValues =
   ExerciseEquipment.enumValues as readonly ExerciseEquipmentValue[]
 
+export const exerciseMovementRoleValues =
+  ExerciseMovementRole.enumValues as readonly ExerciseMovementRoleValue[]
+
+export const exerciseMovementPatternValues =
+  ExerciseMovementPattern.enumValues as readonly ExerciseMovementPatternValue[]
+
 export type ExercisePlaneOfMotion = ExercisePlaneOfMotionValue
 export type ExerciseMuscleGroup = ExerciseMuscleGroupValue
 export type ExerciseSupport = ExerciseSupportValue
 export type ExerciseEquipment = ExerciseEquipmentValue
+export type ExerciseMovementRole = ExerciseMovementRoleValue
+export type ExerciseMovementPattern = ExerciseMovementPatternValue
 
 export const exercisePlaneOfMotionLabels: Record<ExercisePlaneOfMotion, string> = {
   sagittal: "Sagittal",
@@ -74,6 +86,52 @@ export const exerciseEquipmentLabels: Record<ExerciseEquipment, string> = {
   plate: "Plate",
 }
 
+export const exerciseMovementRoleLabels: Record<ExerciseMovementRole, string> = {
+  prep: "Movement prep",
+  power: "Power / agility",
+  strength: "Resistance",
+  cardio: "Cardio",
+}
+
+export const exerciseMovementPatternLabels: Record<
+  ExerciseMovementPattern,
+  string
+> = {
+  knee_dominant: "Knee dominant",
+  hip_dominant: "Hip dominant",
+  horizontal_press: "Horizontal press",
+  vertical_press: "Vertical press",
+  horizontal_pull: "Horizontal pull",
+  vertical_pull: "Vertical pull",
+  anti_flexion: "Anti-flexion",
+  anti_extension: "Anti-extension",
+  anti_rotation: "Anti-rotation",
+  anti_lateral_flexion: "Anti-lateral flexion",
+  carry: "Carry",
+  motor_control: "Motor control",
+  ladder: "Ladder",
+  plyometric: "Plyometric",
+  mobility: "Mobility",
+  arms: "Arms",
+  cardio: "Cardio",
+  other: "Other",
+}
+
+function parseTagsInput(raw: string | undefined): string[] {
+  if (!raw?.trim()) {
+    return []
+  }
+
+  return [
+    ...new Set(
+      raw
+        .split(/[,]+/)
+        .map((tag) => tag.trim().toLowerCase().replace(/\s+/g, "_"))
+        .filter(Boolean)
+    ),
+  ]
+}
+
 export const exerciseFormSchema = z.object({
   name: z.string().trim().min(1, "Exercise name is required").max(120),
   description: z
@@ -98,6 +156,14 @@ export const exerciseFormSchema = z.object({
   equipment: z.enum(exerciseEquipmentValues, {
     error: "Select an equipment type",
   }),
+  movementRole: z.enum(exerciseMovementRoleValues, {
+    error: "Select a movement role",
+  }),
+  movementPattern: z.enum(exerciseMovementPatternValues, {
+    error: "Select a movement pattern",
+  }),
+  isBaseline: z.boolean(),
+  tags: z.array(z.string().trim().min(1)).max(20),
 })
 
 export type ExerciseFormValues = z.infer<typeof exerciseFormSchema>
@@ -115,6 +181,10 @@ export function parseExerciseFormData(formData: FormData) {
     planeOfMotion: formData.get("planeOfMotion")?.toString() ?? "",
     support: formData.get("support")?.toString() ?? "",
     equipment: formData.get("equipment")?.toString() ?? "",
+    movementRole: formData.get("movementRole")?.toString() ?? "",
+    movementPattern: formData.get("movementPattern")?.toString() ?? "",
+    isBaseline: formData.get("isBaseline") === "on" || formData.get("isBaseline") === "true",
+    tags: parseTagsInput(formData.get("tags")?.toString()),
   })
 }
 
@@ -131,5 +201,9 @@ export function getExerciseFormFieldErrors(
     planeOfMotion: fieldErrors.planeOfMotion?.[0],
     support: fieldErrors.support?.[0],
     equipment: fieldErrors.equipment?.[0],
+    movementRole: fieldErrors.movementRole?.[0],
+    movementPattern: fieldErrors.movementPattern?.[0],
+    isBaseline: fieldErrors.isBaseline?.[0],
+    tags: fieldErrors.tags?.[0],
   }
 }
