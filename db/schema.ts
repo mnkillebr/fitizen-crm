@@ -148,6 +148,7 @@ export const TrainingProgramGenerationMode = pgEnum('TrainingProgramGenerationMo
 ])
 
 export const TrainingExperienceBand = pgEnum('TrainingExperienceBand', [
+  'beginner',
   'returning',
   'intermediate',
   'advanced',
