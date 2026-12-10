@@ -18,6 +18,7 @@
     "invite:coach": "tsx scripts/create-coach-invite.ts"
   },
   "dependencies": {
+    "@ai-sdk/groq": "^4.0.92",
     "@base-ui/react": "^1.9.0",
     "@date-fns/tz": "^1.5.0",
     "@fontsource-variable/figtree": "^5.3.0",
@@ -30,6 +31,7 @@
     "@videojs/core": "10.3.0",
     "@videojs/react": "10.3.0",
     "@videojs/youtube-video": "10.3.0",
+    "ai": "^7.1.1",
     "class-variance-authority": "^0.7.1",
     "cloudinary": "^2.11.0",
     "clsx": "^2.1.1",
