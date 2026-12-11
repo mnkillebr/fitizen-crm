@@ -18,6 +18,7 @@ import {
   parseTrainingSpan,
 } from "~/lib/training-week"
 import { getCoachClientById } from "../../../models/client.server"
+import { getLatestTrainingProgram } from "../../../models/training-program.server"
 import {
   assignTemplateToClient,
   getCoachWorkoutTemplates,
@@ -41,7 +42,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const anchor = parseTrainingAnchor(searchParams.get("anchor"))
   const { start, end, endDate, days } = getTrainingRangeBounds(anchor, span)
 
-  const [workouts, templates] = await Promise.all([
+  const [workouts, templates, priorProgram] = await Promise.all([
     getTrainingWorkoutsForClientInRange(
       user.id,
       params.clientId,
@@ -49,6 +50,10 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       end
     ),
     getCoachWorkoutTemplates(user.id),
+    getLatestTrainingProgram(user.id, params.clientId, [
+      "active",
+      "archived",
+    ]),
   ])
 
   return {
@@ -59,6 +64,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     days,
     workouts,
     templates,
+    canContinue: Boolean(priorProgram),
   }
 }
 
@@ -122,6 +128,7 @@ export default function CoachClientTrainingPage() {
     days,
     workouts,
     templates,
+    canContinue,
   } = useLoaderData<typeof loader>()
   const actionData = useActionData<typeof action>()
   const [searchParams] = useSearchParams()
@@ -146,11 +153,33 @@ export default function CoachClientTrainingPage() {
           </Link>
         </Button>
 
-        <h1 className="text-3xl font-semibold tracking-tight">Training</h1>
-        <p className="mt-2 text-muted-foreground">
-          Sessions and assigned workouts for {client.name}. Switch week spans to
-          plan ahead or review past completed and missed items.
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-semibold tracking-tight">Training</h1>
+            <p className="mt-2 text-muted-foreground">
+              Sessions and assigned workouts for {client.name}. Switch week spans
+              to plan ahead or review past completed and missed items.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild>
+              <Link
+                to={`/dashboard/coach/client/${client.id}/training/generate`}
+              >
+                Generate 4-week program
+              </Link>
+            </Button>
+            {canContinue ? (
+              <Button variant="outline" asChild>
+                <Link
+                  to={`/dashboard/coach/client/${client.id}/training/generate?mode=continue`}
+                >
+                  Continue next 4 weeks
+                </Link>
+              </Button>
+            ) : null}
+          </div>
+        </div>
       </div>
 
       <TrainingWeekPlanner

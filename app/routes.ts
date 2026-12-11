@@ -22,6 +22,8 @@ export default [
     route("coach/client/:clientId/inbody/:scanId/edit", "routes/dashboard/coach.client.$clientId.inbody.$scanId.edit.tsx"),
     route("coach/client/:clientId/nutrition", "routes/dashboard/coach.client.$clientId.nutrition.tsx"),
     route("coach/client/:clientId/correctives", "routes/dashboard/coach.client.$clientId.correctives.tsx"),
+    route("coach/client/:clientId/training/generate/stream", "routes/dashboard/coach.client.$clientId.training.generate.stream.tsx"),
+    route("coach/client/:clientId/training/generate", "routes/dashboard/coach.client.$clientId.training.generate.tsx"),
     route("coach/client/:clientId/training", "routes/dashboard/coach.client.$clientId.training.tsx"),
     route("coach/client/:clientId", "routes/dashboard/coach.client.$clientId.tsx"),
     route("exercises/new", "routes/dashboard/coach.exercises.new.tsx"),
