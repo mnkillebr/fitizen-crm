@@ -1,0 +1,667 @@
+import { useMemo, useState, type FormEvent } from "react"
+import { Form, Link, useNavigate, useNavigation } from "react-router"
+
+import { ProgramGenerateProgressTrace } from "~/components/training/program-generate-progress-trace"
+import { Badge } from "~/components/ui/badge"
+import { Button } from "~/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card"
+import { Input } from "~/components/ui/input"
+import { Label } from "~/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select"
+import type { GenerateProgressStep } from "~/lib/program-generate-progress"
+import {
+  defaultSplitKeyForFrequency,
+  defaultWeekdaysForFrequency,
+  experienceBandLabels,
+  experienceBandValues,
+  programFrequencyValues,
+  programSessionMinutesValues,
+  programSportValues,
+  splitsForFrequency,
+  sportLabels,
+  weekdayLabels,
+  type ProgramFrequency,
+  type ProgramSport,
+} from "~/lib/program-questionnaire"
+import {
+  exerciseMuscleGroupLabels,
+  exerciseMuscleGroupValues,
+} from "~/lib/exercise-form"
+import type { ProgramDraftPayload } from "../../../models/training-program.server"
+import type { MemberTrainingPrefsSelect } from "../../../models/training-program.server"
+
+type ProgramGenerateWizardProps = {
+  clientId: string
+  clientName: string
+  prefs: MemberTrainingPrefsSelect | null
+  priorProgramId: string | null
+  canContinue: boolean
+  draftProgramId?: string | null
+  draft?: ProgramDraftPayload | null
+  formError?: string | null
+  defaultMode?: "fresh" | "continue"
+  exerciseNames?: Record<string, string>
+}
+
+function todayIso() {
+  const d = new Date()
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, "0")
+  const day = String(d.getDate()).padStart(2, "0")
+  return `${y}-${m}-${day}`
+}
+
+export function ProgramGenerateWizard({
+  clientId,
+  clientName,
+  prefs,
+  priorProgramId,
+  canContinue,
+  draftProgramId,
+  draft,
+  formError,
+  defaultMode = "fresh",
+  exerciseNames = {},
+}: ProgramGenerateWizardProps) {
+  const navigation = useNavigation()
+  const navigate = useNavigate()
+  const isSubmitting = navigation.state === "submitting"
+
+  const initialFrequency = (prefs?.frequency ?? 3) as ProgramFrequency
+  const [frequency, setFrequency] = useState<ProgramFrequency>(initialFrequency)
+  const [splitKey, setSplitKey] = useState(
+    prefs?.splitKey ?? defaultSplitKeyForFrequency(initialFrequency)
+  )
+  const [generationMode, setGenerationMode] = useState<"fresh" | "continue">(
+    defaultMode === "continue" && canContinue ? "continue" : "fresh"
+  )
+  const [isGenerating, setIsGenerating] = useState(false)
+  const [progressSteps, setProgressSteps] = useState<GenerateProgressStep[]>([])
+  const [generateError, setGenerateError] = useState<string | null>(null)
+
+  const splitOptions = useMemo(
+    () => splitsForFrequency(frequency),
+    [frequency]
+  )
+
+  const preferredWeekdays =
+    prefs?.preferredWeekdays?.length
+      ? prefs.preferredWeekdays
+      : defaultWeekdaysForFrequency(frequency)
+
+  async function handleGenerateSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const formData = new FormData(form)
+
+    setIsGenerating(true)
+    setGenerateError(null)
+    setProgressSteps([])
+
+    let streamError: string | null = null
+
+    try {
+      const response = await fetch(
+        `/dashboard/coach/client/${clientId}/training/generate/stream`,
+        {
+          method: "POST",
+          body: formData,
+          credentials: "same-origin",
+          headers: { Accept: "application/x-ndjson" },
+        }
+      )
+
+      if (!response.ok || !response.body) {
+        let message = "Failed to start program generation."
+        try {
+          const payload = (await response.json()) as { message?: string }
+          if (payload.message) message = payload.message
+        } catch {
+          // keep default message
+        }
+        setGenerateError(message)
+        setIsGenerating(false)
+        return
+      }
+
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ""
+      let completedProgramId: string | null = null
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split("\n")
+        buffer = lines.pop() ?? ""
+
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed) continue
+
+          let event: unknown
+          try {
+            event = JSON.parse(trimmed)
+          } catch {
+            continue
+          }
+
+          if (
+            typeof event !== "object" ||
+            event === null ||
+            !("type" in event)
+          ) {
+            continue
+          }
+
+          const typed = event as {
+            type: string
+            id?: string
+            parentId?: string
+            title?: string
+            status?: GenerateProgressStep["status"]
+            description?: string
+            detail?: string
+            programId?: string
+            message?: string
+          }
+
+          if (typed.type === "step" && typed.id && typed.title && typed.status) {
+            const nextStep: GenerateProgressStep = {
+              type: "step",
+              id: typed.id,
+              parentId: typed.parentId,
+              title: typed.title,
+              status: typed.status,
+              description: typed.description,
+              detail: typed.detail,
+            }
+            setProgressSteps((current) => {
+              const index = current.findIndex((step) => step.id === nextStep.id)
+              if (index === -1) return [...current, nextStep]
+              const copy = [...current]
+              copy[index] = nextStep
+              return copy
+            })
+          } else if (typed.type === "done" && typed.programId) {
+            completedProgramId = typed.programId
+          } else if (typed.type === "error") {
+            streamError =
+              typed.message ?? "Failed to generate the program draft."
+            setGenerateError(streamError)
+          }
+        }
+      }
+
+      if (completedProgramId) {
+        await navigate(
+          `/dashboard/coach/client/${clientId}/training/generate?draft=${completedProgramId}`
+        )
+        return
+      }
+
+      setGenerateError(
+        streamError ?? "Generation finished without a draft program."
+      )
+    } catch (error) {
+      setGenerateError(
+        error instanceof Error
+          ? error.message
+          : "Failed to generate the program draft."
+      )
+    } finally {
+      setIsGenerating(false)
+    }
+  }
+
+  if (draft && draftProgramId) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight">
+            Review draft program
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {draft.sessions.length} sessions for {clientName}. Edit by
+            regenerating, or commit to the training calendar.
+          </p>
+        </div>
+
+        {formError ? (
+          <p className="text-sm text-destructive">{formError}</p>
+        ) : null}
+
+        <div className="grid gap-3">
+          {draft.sessions.map((session) => (
+            <Card key={`${session.kind}-${session.weekIndex}-${session.dayIndex}-${session.workoutDate}`}>
+              <CardHeader className="pb-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <CardTitle className="text-base">{session.title}</CardTitle>
+                  <Badge variant="secondary">{session.workoutDate}</Badge>
+                  <Badge variant="outline">{session.kind}</Badge>
+                  {session.kind === "strength" ? (
+                    <Badge variant="outline">{session.planeBias}</Badge>
+                  ) : null}
+                </div>
+                <CardDescription>
+                  {session.payload.blocks.length} blocks ·{" "}
+                  {session.payload.blocks.reduce(
+                    (n, b) => n + b.exercises.length,
+                    0
+                  )}{" "}
+                  exercises
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-2 text-sm text-muted-foreground">
+                {session.payload.blocks.map((block) => (
+                  <div key={`${block.orderIndex}-${block.name}`}>
+                    <p className="font-medium text-foreground">
+                      {block.name ?? `Block ${block.orderIndex + 1}`}
+                      {block.rounds ? ` · ${block.rounds} rounds` : null}
+                    </p>
+                    <ul className="ml-4 list-disc">
+                      {block.exercises.map((ex) => (
+                        <li key={`${block.orderIndex}-${ex.orderIndex}-${ex.exerciseId}`}>
+                          {exerciseNames[ex.exerciseId] ?? "Exercise"}
+                          {ex.targetReps != null ? ` · ${ex.targetReps} reps` : null}
+                          {ex.targetDurationSeconds != null
+                            ? ` · ${ex.targetDurationSeconds}s`
+                            : null}
+                          {ex.targetRpe != null ? ` · RPE ${ex.targetRpe}` : null}
+                        </li>
+                      ))}
+                      {block.exercises.length === 0 && block.blockType === "segment" ? (
+                        <li>
+                          {Math.round((block.targetDurationSeconds ?? 0) / 60)} min{" "}
+                          {block.targetIntensity ?? "Zone 2"}
+                        </li>
+                      ) : null}
+                    </ul>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Form method="post">
+            <input type="hidden" name="intent" value="commit-program" />
+            <input type="hidden" name="programId" value={draftProgramId} />
+            <Button type="submit" disabled={isSubmitting}>
+              {isSubmitting ? "Committing…" : "Commit to training calendar"}
+            </Button>
+          </Form>
+          <Form method="post">
+            <input type="hidden" name="intent" value="discard-draft" />
+            <input type="hidden" name="programId" value={draftProgramId} />
+            <Button type="submit" variant="outline" disabled={isSubmitting}>
+              Discard draft
+            </Button>
+          </Form>
+          <Button variant="ghost" asChild>
+            <Link to={`/dashboard/coach/client/${clientId}/training`}>
+              Back to planner
+            </Link>
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  if (isGenerating || progressSteps.length > 0) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight">
+            Generating program
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Building the blueprint and choosing exercises for {clientName}.
+            This can take a minute when the LLM is selecting slots.
+          </p>
+        </div>
+
+        <ProgramGenerateProgressTrace
+          steps={
+            progressSteps.length > 0
+              ? progressSteps
+              : [
+                  {
+                    type: "step",
+                    id: "starting",
+                    title: "Starting generation",
+                    status: "running",
+                  },
+                ]
+          }
+          errorMessage={generateError}
+        />
+
+        {generateError && !isGenerating ? (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              onClick={() => {
+                setProgressSteps([])
+                setGenerateError(null)
+              }}
+            >
+              Back to questionnaire
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-xl font-semibold tracking-tight">
+          Generate 4-week program
+        </h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Answer a few questions and we will draft prep, power, strength, and
+          weekly cardio for {clientName}.
+        </p>
+      </div>
+
+      {formError ? (
+        <p className="text-sm text-destructive">{formError}</p>
+      ) : null}
+
+      <Form
+        method="post"
+        className="space-y-6"
+        onSubmit={handleGenerateSubmit}
+      >
+        <input type="hidden" name="intent" value="generate-program" />
+        {priorProgramId ? (
+          <input type="hidden" name="priorProgramId" value={priorProgramId} />
+        ) : null}
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Generation mode</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-2">
+            <label className="flex items-start gap-2 rounded-md border p-3">
+              <input
+                type="radio"
+                name="generationMode"
+                value="fresh"
+                checked={generationMode === "fresh"}
+                onChange={() => setGenerationMode("fresh")}
+                className="mt-1"
+              />
+              <span>
+                <span className="block text-sm font-medium">Fresh program</span>
+                <span className="text-xs text-muted-foreground">
+                  New 4-week block from the questionnaire.
+                </span>
+              </span>
+            </label>
+            <label
+              className={`flex items-start gap-2 rounded-md border p-3 ${
+                canContinue ? "" : "opacity-50"
+              }`}
+            >
+              <input
+                type="radio"
+                name="generationMode"
+                value="continue"
+                checked={generationMode === "continue"}
+                disabled={!canContinue}
+                onChange={() => setGenerationMode("continue")}
+                className="mt-1"
+              />
+              <span>
+                <span className="block text-sm font-medium">
+                  Continue next 4 weeks
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {canContinue
+                    ? "Keep split/themes, force exercise variation from the prior block."
+                    : "Available after a prior program exists."}
+                </span>
+              </span>
+            </label>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Training setup</CardTitle>
+            <CardDescription>
+              Frequency, session length, split, and start date.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label>Weekly frequency</Label>
+              <input type="hidden" name="frequency" value={frequency} />
+              <Select
+                value={String(frequency)}
+                onValueChange={(value) => {
+                  if (!value) return
+                  const next = Number(value) as ProgramFrequency
+                  setFrequency(next)
+                  const options = splitsForFrequency(next)
+                  if (!options.some((s) => s.key === splitKey)) {
+                    setSplitKey(options[0]?.key ?? splitKey)
+                  }
+                }}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectLabel>Days per week</SelectLabel>
+                    {programFrequencyValues.map((value) => (
+                      <SelectItem key={value} value={String(value)}>
+                        {value}× / week
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Session length</Label>
+              <Select
+                name="sessionMinutes"
+                defaultValue={String(prefs?.sessionMinutes ?? 60)}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectLabel>Minutes</SelectLabel>
+                    {programSessionMinutesValues.map((value) => (
+                      <SelectItem key={value} value={String(value)}>
+                        {value} minutes
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2 sm:col-span-2">
+              <Label>Split</Label>
+              <input type="hidden" name="splitKey" value={splitKey} />
+              <Select
+                value={splitKey}
+                onValueChange={(value) => {
+                  if (value) setSplitKey(value)
+                }}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectLabel>Workout split</SelectLabel>
+                    {splitOptions.map((split) => (
+                      <SelectItem key={split.key} value={split.key}>
+                        {split.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="startDate">Start date</Label>
+              <Input
+                id="startDate"
+                name="startDate"
+                type="date"
+                defaultValue={todayIso()}
+                required
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Experience band</Label>
+              <Select
+                name="experienceBand"
+                defaultValue={prefs?.experienceBand ?? "intermediate"}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectLabel>Experience</SelectLabel>
+                    {experienceBandValues.map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {experienceBandLabels[value]}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2 sm:col-span-2">
+              <Label>Preferred training days</Label>
+              <div className="flex flex-wrap gap-3">
+                {[1, 2, 3, 4, 5, 6, 0].map((day) => (
+                  <label key={day} className="flex items-center gap-1.5 text-sm">
+                    <input
+                      type="checkbox"
+                      name="preferredWeekdays"
+                      value={day}
+                      defaultChecked={preferredWeekdays.includes(day)}
+                      className="size-4 rounded border"
+                    />
+                    {weekdayLabels[day]}
+                  </label>
+                ))}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Tailoring</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label>Sport</Label>
+              <Select
+                name="sport"
+                defaultValue={(prefs?.sport as ProgramSport) || "none"}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectLabel>Sport</SelectLabel>
+                    {programSportValues.map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {sportLabels[value]}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Emphasis muscle group</Label>
+              <Select
+                name="emphasisMuscleGroup"
+                defaultValue={prefs?.emphasisMuscleGroup ?? "none"}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="None" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectLabel>Emphasis</SelectLabel>
+                    <SelectItem value="none">None</SelectItem>
+                    {exerciseMuscleGroupValues.map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {exerciseMuscleGroupLabels[value]}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="weeklyCardioMinutes">
+                Weekly cardio minutes
+              </Label>
+              <Input
+                id="weeklyCardioMinutes"
+                name="weeklyCardioMinutes"
+                type="number"
+                min={0}
+                max={300}
+                defaultValue={prefs?.weeklyCardioMinutes ?? 60}
+              />
+            </div>
+          </CardContent>
+        </Card>
+
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" disabled={isSubmitting || isGenerating}>
+            {isGenerating ? "Generating…" : "Generate draft"}
+          </Button>
+          <Button type="button" variant="ghost" asChild>
+            <Link to={`/dashboard/coach/client/${clientId}/training`}>
+              Cancel
+            </Link>
+          </Button>
+        </div>
+      </Form>
+    </div>
+  )
+}
