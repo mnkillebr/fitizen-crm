@@ -87,8 +87,8 @@ export const exerciseEquipmentLabels: Record<ExerciseEquipment, string> = {
 }
 
 export const exerciseMovementRoleLabels: Record<ExerciseMovementRole, string> = {
-  prep: "Movement prep",
-  power: "Power / agility",
+  prep: "Movement Prep",
+  power: "Power / Agility",
   strength: "Resistance",
   cardio: "Cardio",
 }
