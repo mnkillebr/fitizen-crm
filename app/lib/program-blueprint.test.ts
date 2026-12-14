@@ -13,7 +13,7 @@ const baseQuestionnaire: ProgramQuestionnaire = {
   sessionMinutes: 60,
   splitKey: "push_pull_legs",
   sport: "golf",
-  emphasisMuscleGroup: "core",
+  recurrenceCadence: "biweekly",
   weeklyCardioMinutes: 60,
   experienceBand: "intermediate",
   generationMode: "fresh",
