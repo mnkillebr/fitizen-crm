@@ -10,7 +10,7 @@ import {
   Workout,
   WorkoutBlock,
   WorkoutBlockExercise,
-  type ExerciseMuscleGroupValue,
+  type ProgramRecurrenceCadenceValue,
   type TrainingExperienceBandValue,
   type TrainingProgramGenerationModeValue,
   type TrainingProgramStatusValue,
@@ -39,7 +39,7 @@ export type UpsertTrainingPrefsInput = {
   sessionMinutes: number
   splitKey: string
   sport: string | null
-  emphasisMuscleGroup: ExerciseMuscleGroupValue | null
+  recurrenceCadence: ProgramRecurrenceCadenceValue
   weeklyCardioMinutes: number
   experienceBand: TrainingExperienceBandValue
   preferredWeekdays: number[]
