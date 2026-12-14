@@ -29,18 +29,17 @@ import {
   experienceBandLabels,
   experienceBandValues,
   programFrequencyValues,
+  programRecurrenceCadenceValues,
   programSessionMinutesValues,
   programSportValues,
+  recurrenceCadenceLabels,
   splitsForFrequency,
   sportLabels,
   weekdayLabels,
   type ProgramFrequency,
+  type ProgramRecurrenceCadenceValue,
   type ProgramSport,
 } from "~/lib/program-questionnaire"
-import {
-  exerciseMuscleGroupLabels,
-  exerciseMuscleGroupValues,
-} from "~/lib/exercise-form"
 import type { ProgramDraftPayload } from "../../../models/training-program.server"
 import type { MemberTrainingPrefsSelect } from "../../../models/training-program.server"
 
@@ -89,6 +88,10 @@ export function ProgramGenerateWizard({
   const [generationMode, setGenerationMode] = useState<"fresh" | "continue">(
     defaultMode === "continue" && canContinue ? "continue" : "fresh"
   )
+  const [recurrenceCadence, setRecurrenceCadence] =
+    useState<ProgramRecurrenceCadenceValue>(
+      prefs?.recurrenceCadence ?? "biweekly"
+    )
   const [isGenerating, setIsGenerating] = useState(false)
   const [progressSteps, setProgressSteps] = useState<GenerateProgressStep[]>([])
   const [generateError, setGenerateError] = useState<string | null>(null)
@@ -588,6 +591,10 @@ export function ProgramGenerateWizard({
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Tailoring</CardTitle>
+            <CardDescription>
+              Recurrence locks matching week/day exercises so progress is easier
+              to see across the block.
+            </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
@@ -613,21 +620,29 @@ export function ProgramGenerateWizard({
             </div>
 
             <div className="space-y-2">
-              <Label>Emphasis muscle group</Label>
+              <Label>Exercise recurrence</Label>
+              <input
+                type="hidden"
+                name="recurrenceCadence"
+                value={recurrenceCadence}
+              />
               <Select
-                name="emphasisMuscleGroup"
-                defaultValue={prefs?.emphasisMuscleGroup ?? "none"}
+                value={recurrenceCadence}
+                onValueChange={(value) => {
+                  if (value === "weekly" || value === "biweekly") {
+                    setRecurrenceCadence(value)
+                  }
+                }}
               >
                 <SelectTrigger className="w-full">
-                  <SelectValue placeholder="None" />
+                  <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectLabel>Emphasis</SelectLabel>
-                    <SelectItem value="none">None</SelectItem>
-                    {exerciseMuscleGroupValues.map((value) => (
+                    <SelectLabel>Cadence</SelectLabel>
+                    {programRecurrenceCadenceValues.map((value) => (
                       <SelectItem key={value} value={value}>
-                        {exerciseMuscleGroupLabels[value]}
+                        {recurrenceCadenceLabels[value]}
                       </SelectItem>
                     ))}
                   </SelectGroup>

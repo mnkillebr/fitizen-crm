@@ -1,14 +1,27 @@
 import { z } from "zod"
 
 import {
-  ExerciseMuscleGroup,
+  ProgramRecurrenceCadence,
   TrainingExperienceBand,
   TrainingProgramGenerationMode,
-  type ExerciseMuscleGroupValue,
+  type ProgramRecurrenceCadenceValue,
   type TrainingExperienceBandValue,
   type TrainingProgramGenerationModeValue,
 } from "../../db/schema"
 import type { ExerciseMovementPatternValue } from "../../db/schema"
+
+export const programRecurrenceCadenceValues =
+  ProgramRecurrenceCadence.enumValues as readonly ProgramRecurrenceCadenceValue[]
+
+export const recurrenceCadenceLabels: Record<
+  ProgramRecurrenceCadenceValue,
+  string
+> = {
+  weekly: "Weekly (same exercises every week)",
+  biweekly: "Biweekly (A/B weeks — W1=W3, W2=W4)",
+}
+
+export type { ProgramRecurrenceCadenceValue }
 
 export const programFrequencyValues = [2, 3, 4] as const
 export type ProgramFrequency = (typeof programFrequencyValues)[number]
@@ -172,10 +185,12 @@ export const programQuestionnaireSchema = z.object({
     ),
   splitKey: z.string().min(1),
   sport: z.enum(programSportValues),
-  emphasisMuscleGroup: z
-    .enum(ExerciseMuscleGroup.enumValues as [ExerciseMuscleGroupValue, ...ExerciseMuscleGroupValue[]])
-    .optional()
-    .nullable(),
+  recurrenceCadence: z.enum(
+    ProgramRecurrenceCadence.enumValues as [
+      ProgramRecurrenceCadenceValue,
+      ...ProgramRecurrenceCadenceValue[],
+    ]
+  ),
   weeklyCardioMinutes: z.coerce.number().int().min(0).max(300).default(60),
   experienceBand: z.enum(
     TrainingExperienceBand.enumValues as [
@@ -227,7 +242,6 @@ export function startingRpeForBand(
 
 export function parseProgramQuestionnaire(formData: FormData) {
   const weekdaysRaw = formData.getAll("preferredWeekdays").map(String)
-  const emphasis = formData.get("emphasisMuscleGroup")?.toString()
   const priorProgramId = formData.get("priorProgramId")?.toString()
 
   return programQuestionnaireSchema.safeParse({
@@ -235,8 +249,8 @@ export function parseProgramQuestionnaire(formData: FormData) {
     sessionMinutes: formData.get("sessionMinutes")?.toString() ?? "",
     splitKey: formData.get("splitKey")?.toString() ?? "",
     sport: formData.get("sport")?.toString() ?? "none",
-    emphasisMuscleGroup:
-      !emphasis || emphasis === "none" ? null : emphasis,
+    recurrenceCadence:
+      formData.get("recurrenceCadence")?.toString() ?? "biweekly",
     weeklyCardioMinutes:
       formData.get("weeklyCardioMinutes")?.toString() ?? "60",
     experienceBand: formData.get("experienceBand")?.toString() ?? "intermediate",
