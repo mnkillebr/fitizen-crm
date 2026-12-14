@@ -169,7 +169,7 @@ export async function action({ request, params }: Route.ActionArgs) {
       sessionMinutes: questionnaire.sessionMinutes,
       splitKey: questionnaire.splitKey,
       sport: questionnaire.sport === "none" ? null : questionnaire.sport,
-      emphasisMuscleGroup: questionnaire.emphasisMuscleGroup ?? null,
+      recurrenceCadence: questionnaire.recurrenceCadence,
       weeklyCardioMinutes: questionnaire.weeklyCardioMinutes,
       experienceBand: questionnaire.experienceBand,
       preferredWeekdays: questionnaire.preferredWeekdays,
