@@ -10,6 +10,11 @@ import {
 } from "~/lib/program-blueprint"
 import type { GenerateProgressHandler } from "~/lib/program-generate-progress"
 import {
+  isCanonicalWeek,
+  recurrenceVariant,
+  slotCacheKey,
+} from "~/lib/program-recurrence"
+import {
   SPORT_TAG_HINTS,
   type ProgramQuestionnaire,
   type ProgramSport,
@@ -79,13 +84,6 @@ function scoreExercise(
   const sportTags = SPORT_TAG_HINTS[sport] ?? []
   for (const tag of sportTags) {
     if (exercise.tags?.includes(tag)) score += 8
-  }
-
-  if (
-    questionnaire.emphasisMuscleGroup &&
-    exercise.muscleGroup === questionnaire.emphasisMuscleGroup
-  ) {
-    score += 10
   }
 
   if (exercise.isBaseline && questionnaire.experienceBand === "returning") {
@@ -282,7 +280,7 @@ function buildStrengthPayload(
     blocks.push({
       blockType: "circuit",
       orderIndex: orderIndex++,
-      name: "Power / agility",
+      name: "Power / Agility",
       rounds: 2,
       restBetweenRoundsSeconds: 45,
       exercises: powerIds.map((exerciseId, i) => ({
@@ -493,13 +491,15 @@ export async function generateProgramDraft(input: {
   const cardioCandidates = exercises.filter((e) => e.movementRole === "cardio")
   const cardioExerciseId = cardioCandidates[0]?.id ?? null
 
+  const cadence = questionnaire.recurrenceCadence
   const draftSessions: ProgramDraftSession[] = []
-  const programUsedIds = new Set<string>()
+  /** Cache of slot exercise IDs keyed by variant:dayIndex:slotIndex */
+  const pickCache = new Map<string, string[]>()
 
   await emit({
     type: "step",
     id: "select",
-    title: "Selecting exercises for each session",
+    title: `Selecting exercises (${cadence} recurrence)`,
     status: "running",
     description: `0 / ${blueprint.sessions.length}`,
   })
@@ -508,6 +508,8 @@ export async function generateProgramDraft(input: {
     const session = blueprint.sessions[i]
     const sessionId = `session-${session.weekIndex}-${session.dayIndex}`
     const workoutDate = sessionDates[i] ?? sessionDates[sessionDates.length - 1]
+    const variant = recurrenceVariant(cadence, session.weekIndex)
+    const canonical = isCanonicalWeek(cadence, session.weekIndex)
     const usedInSession = new Set<string>()
     const slotPicks: SlotPick[] = []
 
@@ -515,61 +517,84 @@ export async function generateProgramDraft(input: {
       type: "step",
       id: sessionId,
       parentId: "select",
-      title: `Building ${session.title}`,
+      title: canonical
+        ? `Building ${session.title}`
+        : `Locking ${session.title} from variant ${variant === 0 ? "A" : "B"}`,
       status: "running",
       description: session.planeBias,
     })
 
-    for (let slotIndex = 0; slotIndex < session.slots.length; slotIndex += 1) {
-      const slot = session.slots[slotIndex]
-      const slotLabel = slot.label ?? slot.role
-      const slotId = `${sessionId}-slot-${slotIndex}`
-      const pool = buildCandidatePool(
-        exercises,
-        slot,
-        session.planeBias,
-        questionnaire
-      )
+    if (canonical) {
+      for (let slotIndex = 0; slotIndex < session.slots.length; slotIndex += 1) {
+        const slot = session.slots[slotIndex]
+        const slotLabel = slot.label ?? slot.role
+        const slotId = `${sessionId}-slot-${slotIndex}`
+        const pool = buildCandidatePool(
+          exercises,
+          slot,
+          session.planeBias,
+          questionnaire
+        )
+
+        await emit({
+          type: "step",
+          id: slotId,
+          parentId: sessionId,
+          title: `Selecting ${slotLabel}`,
+          status: "running",
+          description: `${pool.length} candidates`,
+        })
+
+        const { exerciseIds, method } = await pickWithOptionalLlm(
+          pool,
+          slot.slotCount,
+          usedInSession,
+          {
+            sessionTitle: session.title,
+            role: slotLabel,
+            planeBias: session.planeBias,
+          }
+        )
+
+        const names = exerciseIds
+          .map((id) => exerciseNameById.get(id) ?? "Exercise")
+          .join(", ")
+
+        await emit({
+          type: "step",
+          id: slotId,
+          parentId: sessionId,
+          title:
+            method === "llm"
+              ? `Chose ${slotLabel} with LLM`
+              : `Chose ${slotLabel} from catalog`,
+          status: "done",
+          description: method === "llm" ? "LLM" : "catalog",
+          detail: names,
+        })
+
+        pickCache.set(
+          slotCacheKey(variant, session.dayIndex, slotIndex),
+          exerciseIds
+        )
+        slotPicks.push({ slot, exerciseIds })
+      }
+    } else {
+      const sourceWeek = variant === 0 ? 1 : 2
+      for (let slotIndex = 0; slotIndex < session.slots.length; slotIndex += 1) {
+        const key = slotCacheKey(variant, session.dayIndex, slotIndex)
+        const exerciseIds = pickCache.get(key) ?? []
+        slotPicks.push({ slot: session.slots[slotIndex], exerciseIds })
+      }
 
       await emit({
         type: "step",
-        id: slotId,
+        id: `${sessionId}-lock`,
         parentId: sessionId,
-        title: `Selecting ${slotLabel}`,
-        status: "running",
-        description: `${pool.length} candidates`,
-      })
-
-      const { exerciseIds, method } = await pickWithOptionalLlm(
-        pool,
-        slot.slotCount,
-        usedInSession,
-        {
-          sessionTitle: session.title,
-          role: slotLabel,
-          planeBias: session.planeBias,
-        }
-      )
-
-      const names = exerciseIds
-        .map((id) => exerciseNameById.get(id) ?? "Exercise")
-        .join(", ")
-
-      await emit({
-        type: "step",
-        id: slotId,
-        parentId: sessionId,
-        title:
-          method === "llm"
-            ? `Chose ${slotLabel} with LLM`
-            : `Chose ${slotLabel} from catalog`,
+        title: `Locked ${session.title} from W${sourceWeek} (${cadence})`,
         status: "done",
-        description: method === "llm" ? "LLM" : "catalog",
-        detail: names,
+        description: `${slotPicks.length} slots`,
       })
-
-      for (const id of exerciseIds) programUsedIds.add(id)
-      slotPicks.push({ slot, exerciseIds })
     }
 
     draftSessions.push({
@@ -587,7 +612,9 @@ export async function generateProgramDraft(input: {
       type: "step",
       id: sessionId,
       parentId: "select",
-      title: `Built ${session.title}`,
+      title: canonical
+        ? `Built ${session.title}`
+        : `Mirrored ${session.title}`,
       status: "done",
       description: `${slotPicks.length} slots`,
     })
@@ -595,7 +622,7 @@ export async function generateProgramDraft(input: {
     await emit({
       type: "step",
       id: "select",
-      title: "Selecting exercises for each session",
+      title: `Selecting exercises (${cadence} recurrence)`,
       status: "running",
       description: `${i + 1} / ${blueprint.sessions.length}`,
     })
