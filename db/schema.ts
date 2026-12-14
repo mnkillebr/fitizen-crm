@@ -314,6 +314,15 @@ export const Workout = pgTable('Workout', {
   updatedAt: timestamp('updatedAt', { precision: 3 }).notNull(),
 })
 
+/** Weekly vs biweekly exercise lock for generated programs. */
+export const ProgramRecurrenceCadence = pgEnum('ProgramRecurrenceCadence', [
+  'weekly',
+  'biweekly',
+])
+
+export type ProgramRecurrenceCadenceValue =
+  (typeof ProgramRecurrenceCadence.enumValues)[number]
+
 /** Reusable training questionnaire defaults for a member. */
 export const MemberTrainingPrefs = pgTable('MemberTrainingPrefs', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -325,7 +334,10 @@ export const MemberTrainingPrefs = pgTable('MemberTrainingPrefs', {
   sessionMinutes: integer('sessionMinutes').notNull().default(60),
   splitKey: text('splitKey').notNull().default('push_pull_legs'),
   sport: text('sport'),
-  emphasisMuscleGroup: ExerciseMuscleGroup('emphasisMuscleGroup'),
+  /** How often matching week/day slots reuse the same exercise IDs. */
+  recurrenceCadence: ProgramRecurrenceCadence('recurrenceCadence')
+    .notNull()
+    .default('biweekly'),
   weeklyCardioMinutes: integer('weeklyCardioMinutes').notNull().default(60),
   experienceBand: TrainingExperienceBand('experienceBand')
     .notNull()

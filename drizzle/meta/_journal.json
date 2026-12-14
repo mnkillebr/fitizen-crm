@@ -183,6 +183,13 @@
       "when": 1796301000000,
       "tag": "0025_training_program",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797000000000,
+      "tag": "0026_recurrence_cadence",
+      "breakpoints": true
     }
   ]
 }
