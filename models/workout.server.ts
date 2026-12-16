@@ -147,6 +147,8 @@ export type TrainingWorkoutSummary = {
   /** Session-linked meeting workout vs solo assigned workout. */
   kind: "session" | "assigned"
   sessionId: string | null
+  /** Completed WorkoutLog id when status is completed. */
+  completedLogId: string | null
   createdById: string | null
   status: WorkoutSelect["status"]
   style: WorkoutSelect["style"]
@@ -646,7 +648,7 @@ export async function getTrainingWorkoutsForClientInRange(
   }
 
   const workoutIds = workouts.map((workout) => workout.id)
-  const [blocks, linkedSessions] = await Promise.all([
+  const [blocks, linkedSessions, completedLogs] = await Promise.all([
     db
       .select({
         id: WorkoutBlock.id,
@@ -670,12 +672,33 @@ export async function getTrainingWorkoutsForClientInRange(
           inArray(CalendarSession.workoutId, workoutIds)
         )
       ),
+    db
+      .select({
+        id: WorkoutLog.id,
+        workoutId: WorkoutLog.workoutId,
+      })
+      .from(WorkoutLog)
+      .where(
+        and(
+          eq(WorkoutLog.coachId, coachId),
+          eq(WorkoutLog.memberId, memberId),
+          eq(WorkoutLog.status, "completed"),
+          inArray(WorkoutLog.workoutId, workoutIds)
+        )
+      ),
   ])
 
   const sessionIdByWorkoutId = new Map<string, string>()
   for (const session of linkedSessions) {
     if (session.workoutId) {
       sessionIdByWorkoutId.set(session.workoutId, session.id)
+    }
+  }
+
+  const completedLogIdByWorkoutId = new Map<string, string>()
+  for (const log of completedLogs) {
+    if (log.workoutId && !completedLogIdByWorkoutId.has(log.workoutId)) {
+      completedLogIdByWorkoutId.set(log.workoutId, log.id)
     }
   }
 
@@ -720,6 +743,7 @@ export async function getTrainingWorkoutsForClientInRange(
       dateKey: formatDateInputInTimeZone(workout.workoutDate, timeZone),
       kind: sessionId ? ("session" as const) : ("assigned" as const),
       sessionId,
+      completedLogId: completedLogIdByWorkoutId.get(workout.id) ?? null,
       createdById: workout.createdById,
       exerciseCount: workoutBlocks.reduce(
         (total, block) => total + block.exerciseCount,
@@ -1400,6 +1424,46 @@ export async function markWorkoutNoShow(
       .where(eq(Workout.id, workoutId))
 
     return log
+  })
+}
+
+export async function undoWorkoutNoShow(
+  coachId: string,
+  memberId: string,
+  workoutId: string
+) {
+  const workout = await getCoachWorkoutForClient(coachId, memberId, workoutId)
+  if (!workout || workout.status !== "no_show") {
+    return null
+  }
+
+  const now = new Date()
+
+  return db.transaction(async (tx) => {
+    const noShowLogs = await tx
+      .select({ id: WorkoutLog.id })
+      .from(WorkoutLog)
+      .where(
+        and(
+          eq(WorkoutLog.workoutId, workoutId),
+          eq(WorkoutLog.status, "no_show")
+        )
+      )
+
+    for (const log of noShowLogs) {
+      await tx
+        .update(WorkoutLog)
+        .set({ status: "cancelled", updatedAt: now })
+        .where(eq(WorkoutLog.id, log.id))
+    }
+
+    const [updated] = await tx
+      .update(Workout)
+      .set({ status: "scheduled", updatedAt: now })
+      .where(eq(Workout.id, workoutId))
+      .returning()
+
+    return updated ?? null
   })
 }
 
