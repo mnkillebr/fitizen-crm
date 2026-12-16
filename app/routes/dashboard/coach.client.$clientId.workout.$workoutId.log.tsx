@@ -15,9 +15,14 @@ import {
 } from "~/components/ui/card"
 import { Input } from "~/components/ui/input"
 import { Label } from "~/components/ui/label"
+import {
+  formatDateInputInTimeZone,
+  zonedDateTimeToUtc,
+} from "~/lib/calendar-time"
 import { parseWorkoutLogPayload, workoutStatusLabels } from "~/lib/workout-log-form"
 import { workoutStyleLabels } from "~/lib/workout-builder"
 import { requireApprovedCoach } from "~/lib/auth.server"
+import { getServerTimeZone } from "~/lib/training-week"
 import { getCoachClientById } from "../../../models/client.server"
 import { getCoachExercises } from "../../../models/exercise.server"
 import { createWorkoutTemplateFromLoggedWorkout } from "../../../models/workout-template.server"
@@ -32,10 +37,53 @@ import {
   markWorkoutNoShow,
   rescheduleWorkout,
   startWorkoutLog,
+  undoWorkoutNoShow,
 } from "../../../models/workout.server"
 
 function isBackfillRequest(request: Request) {
   return new URL(request.url).searchParams.get("backfill") === "1"
+}
+
+function coachTimeZone(timeZone: string | null | undefined) {
+  return timeZone || getServerTimeZone()
+}
+
+function isPastScheduledDateTime(workoutDate: Date | string, now = new Date()) {
+  return now.getTime() > new Date(workoutDate).getTime()
+}
+
+function defaultCompletedDate(workoutDate: Date | string, timeZone: string) {
+  const scheduledDate = formatDateInputInTimeZone(
+    new Date(workoutDate),
+    timeZone
+  )
+  const today = formatDateInputInTimeZone(new Date(), timeZone)
+  return scheduledDate > today ? today : scheduledDate
+}
+
+function parseCompletedDate(
+  raw: string | undefined,
+  timeZone: string
+): { ok: true; date: Date } | { ok: false; error: string } {
+  if (!raw) {
+    return { ok: false, error: "Completed date is required." }
+  }
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return { ok: false, error: "Enter a valid completed date." }
+  }
+
+  const date = zonedDateTimeToUtc(raw, "12:00", timeZone)
+  if (Number.isNaN(date.getTime())) {
+    return { ok: false, error: "Enter a valid completed date." }
+  }
+
+  const today = formatDateInputInTimeZone(new Date(), timeZone)
+  if (raw > today) {
+    return { ok: false, error: "Completed date cannot be in the future." }
+  }
+
+  return { ok: true, date }
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
@@ -55,10 +103,6 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 
   if (!workout) {
     throw new Response("Workout not found", { status: 404 })
-  }
-
-  if (workout.status === "completed" || workout.status === "no_show") {
-    throw redirect(`/dashboard/coach/client/${params.clientId}`)
   }
 
   const existingActiveLogs = await getActiveLogForWorkout(params.workoutId)
@@ -98,6 +142,14 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     block.exercises.map((exercise) => exercise.exerciseId)
   )
   const swapExerciseIds = swapExercises.map((exercise) => exercise.id)
+  const timeZone = coachTimeZone(user.timeZone)
+  const allowCompletedDate =
+    backfill || isPastScheduledDateTime(workoutForPage.workoutDate)
+  const completedDateDefault = defaultCompletedDate(
+    workoutForPage.workoutDate,
+    timeZone
+  )
+  const completedDateMax = formatDateInputInTimeZone(new Date(), timeZone)
 
   if (!log) {
     const lastLoggedByExerciseId = await getLastLoggedSetsForExercises(
@@ -113,6 +165,9 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       swapExercises,
       lastLoggedByExerciseId,
       backfill,
+      allowCompletedDate,
+      completedDateDefault,
+      completedDateMax,
     }
   }
 
@@ -138,6 +193,9 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     swapExercises,
     lastLoggedByExerciseId,
     backfill,
+    allowCompletedDate,
+    completedDateDefault,
+    completedDateMax,
   }
 }
 
@@ -171,6 +229,20 @@ export async function action({ request, params }: Route.ActionArgs) {
   if (intent === "start") {
     if (backfill) {
       throw redirect(logUrl)
+    }
+
+    if (
+      workout.status === "no_show" &&
+      isPastScheduledDateTime(workout.workoutDate)
+    ) {
+      const restored = await undoWorkoutNoShow(
+        user.id,
+        params.clientId,
+        params.workoutId
+      )
+      if (!restored) {
+        return { error: "Unable to start this past workout." }
+      }
     }
 
     const log = await startWorkoutLog(
@@ -225,6 +297,23 @@ export async function action({ request, params }: Route.ActionArgs) {
     throw redirect(dashboardUrl)
   }
 
+  if (intent === "undo-no-show") {
+    if (backfill) {
+      return { error: "Undo no-show is not available while logging a past workout." }
+    }
+
+    const result = await undoWorkoutNoShow(
+      user.id,
+      params.clientId,
+      params.workoutId
+    )
+
+    if (!result) {
+      return { error: "Unable to undo no-show for this workout." }
+    }
+
+    throw redirect(logUrl)
+  }
   const activeLogs = await getActiveLogForWorkout(params.workoutId)
   const activeLog = activeLogs[0]
 
@@ -250,12 +339,28 @@ export async function action({ request, params }: Route.ActionArgs) {
       return { error: "Invalid workout log data." }
     }
 
+    const timeZone = coachTimeZone(user.timeZone)
+    const requireCompletedDate =
+      backfill || isPastScheduledDateTime(workout.workoutDate)
+
+    let completedAt: Date | undefined
+    if (requireCompletedDate) {
+      const parsedDate = parseCompletedDate(
+        formData.get("completedDate")?.toString(),
+        timeZone
+      )
+      if (!parsedDate.ok) {
+        return { error: parsedDate.error }
+      }
+      completedAt = parsedDate.date
+    }
+
     const result = await completeWorkoutLog(
       user.id,
       activeLog.id,
       parsed.data.entries,
       parsed.data.notes,
-      backfill ? new Date(workout.workoutDate) : undefined
+      completedAt
     )
 
     if (!result) {
@@ -294,19 +399,25 @@ export default function CoachClientWorkoutLog() {
     swapExercises,
     lastLoggedByExerciseId,
     backfill,
+    allowCompletedDate,
+    completedDateDefault,
+    completedDateMax,
   } = useLoaderData<typeof loader>()
   const actionData = useActionData<typeof action>()
   const navigation = useNavigation()
   const isSubmitting = navigation.state === "submitting"
+  const isCompleted = workout.status === "completed"
+  const isNoShow = workout.status === "no_show"
   const isPreview = !log && !backfill
+  const isPastSession = backfill || allowCompletedDate
 
   return (
     <div className="space-y-8">
       <div>
         <Button variant="ghost" size="sm" className="-ml-2 mb-4" asChild>
-          <Link to={`/dashboard/coach/client/${client.id}`}>
+          <Link to={`/dashboard/coach/client/${client.id}/training`}>
             <ArrowLeftIcon />
-            Back to {client.name}
+            Back to training
           </Link>
         </Button>
 
@@ -316,17 +427,21 @@ export default function CoachClientWorkoutLog() {
               {workout.title ?? "Workout"}
             </h1>
             <p className="mt-2 text-muted-foreground">
-              {backfill
+              {backfill || (!isPreview && isPastSession)
                 ? "Enter actual performance for this past session."
-                : isPreview
-                  ? "Review the prescription before starting the session."
-                  : "Log actual performance for this session."}
+                : isCompleted
+                  ? "Review the prescribed workout."
+                  : isNoShow
+                    ? "This workout was marked as a no-show."
+                    : isPreview
+                      ? "Review the prescription before starting the session."
+                      : "Log actual performance for this session."}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Badge variant="secondary">{workoutStyleLabels[workout.style]}</Badge>
             <Badge variant="secondary">{workoutStatusLabels[workout.status]}</Badge>
-            {backfill ? <Badge variant="outline">Past session</Badge> : null}
+            {isPastSession ? <Badge variant="outline">Past session</Badge> : null}
           </div>
         </div>
       </div>
@@ -341,11 +456,14 @@ export default function CoachClientWorkoutLog() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-lg">
             <CalendarBlankIcon className="size-5 text-primary" />
-            {backfill ? "Past session log" : isPreview ? "Workout preview" : "Session log"}
+            {isPastSession && !isPreview
+              ? "Past session log"
+              : isPreview
+                ? "Workout preview"
+                : "Session log"}
           </CardTitle>
           <CardDescription>
-            {backfill ? "Completed" : "Scheduled for"}{" "}
-            {new Date(workout.workoutDate).toLocaleDateString()}
+            Scheduled for {new Date(workout.workoutDate).toLocaleDateString()}
             {!backfill && !isPreview && log ? (
               <> · Started {new Date(log.startedAt).toLocaleString()}</>
             ) : null}
@@ -356,41 +474,91 @@ export default function CoachClientWorkoutLog() {
             <div className="space-y-6">
               <WorkoutPreview workout={workout} />
 
-              <Form method="post" className="flex flex-wrap gap-2">
-                <Button type="submit" name="intent" value="start" disabled={isSubmitting}>
-                  <PlayIcon />
-                  {isSubmitting ? "Starting..." : "Start workout"}
-                </Button>
-                <Button
-                  type="submit"
-                  name="intent"
-                  value="no-show"
-                  variant="destructive"
-                  disabled={isSubmitting}
-                  onClick={(event) => {
-                    if (
-                      !window.confirm("Mark this session as a no-show? This cannot be undone.")
-                    ) {
-                      event.preventDefault()
-                    }
-                  }}
-                >
-                  Mark no-show
-                </Button>
-              </Form>
+              {!isCompleted ? (
+                <>
+                  <Form method="post" className="flex flex-wrap gap-2">
+                    {!isNoShow || allowCompletedDate ? (
+                      <>
+                        <Button
+                          type="submit"
+                          name="intent"
+                          value="start"
+                          disabled={isSubmitting}
+                        >
+                          <PlayIcon />
+                          {isSubmitting
+                            ? "Starting..."
+                            : allowCompletedDate
+                              ? "Log past workout"
+                              : "Start workout"}
+                        </Button>
+                        {!isNoShow ? (
+                          <Button
+                            type="submit"
+                            name="intent"
+                            value="no-show"
+                            variant="destructive"
+                            disabled={isSubmitting}
+                            onClick={(event) => {
+                              if (
+                                !window.confirm(
+                                  "Mark this session as a no-show?"
+                                )
+                              ) {
+                                event.preventDefault()
+                              }
+                            }}
+                          >
+                            Mark no-show
+                          </Button>
+                        ) : null}
+                      </>
+                    ) : null}
+                    {isNoShow ? (
+                      <Button
+                        type="submit"
+                        name="intent"
+                        value="undo-no-show"
+                        variant="outline"
+                        disabled={isSubmitting}
+                        onClick={(event) => {
+                          if (
+                            !window.confirm(
+                              "Restore this workout to scheduled?"
+                            )
+                          ) {
+                            event.preventDefault()
+                          }
+                        }}
+                      >
+                        Undo no-show
+                      </Button>
+                    ) : null}
+                  </Form>
 
-              <Form method="post" className="rounded-md border bg-muted/10 p-4">
-                <input type="hidden" name="intent" value="reschedule" />
-                <div className="flex flex-wrap items-end gap-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="reschedule-date">Reschedule to</Label>
-                    <Input id="reschedule-date" name="workoutDate" type="date" required />
-                  </div>
-                  <Button type="submit" variant="outline" disabled={isSubmitting}>
-                    Reschedule workout
-                  </Button>
-                </div>
-              </Form>
+                  <Form method="post" className="rounded-md border bg-muted/10 p-4">
+                    <input type="hidden" name="intent" value="reschedule" />
+                    <div className="flex flex-wrap items-end gap-3">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="reschedule-date">Reschedule to</Label>
+                        <Input
+                          id="reschedule-date"
+                          name="workoutDate"
+                          type="date"
+                          required
+                        />
+                      </div>
+                      <Button
+                        type="submit"
+                        variant="outline"
+                        disabled={isSubmitting}
+                      >
+                        Reschedule workout
+                      </Button>
+                    </div>
+                  </Form>
+                </>
+              ) : null}
             </div>
           ) : log ? (
             <WorkoutLogForm
@@ -402,7 +570,19 @@ export default function CoachClientWorkoutLog() {
               swapExercises={swapExercises}
               lastLoggedByExerciseId={lastLoggedByExerciseId}
               backfillMode={backfill}
-              submitLabel={backfill ? "Save past workout" : "Complete workout"}
+              completedDateField={
+                allowCompletedDate
+                  ? {
+                      defaultValue: completedDateDefault,
+                      max: completedDateMax,
+                    }
+                  : undefined
+              }
+              submitLabel={
+                backfill || allowCompletedDate
+                  ? "Save past workout"
+                  : "Complete workout"
+              }
             />
           ) : null}
         </CardContent>
