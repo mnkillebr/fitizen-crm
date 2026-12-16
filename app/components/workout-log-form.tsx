@@ -106,6 +106,11 @@ type WorkoutLogFormProps = {
   lastLoggedByExerciseId?: Record<string, LastLoggedSet[]>
   /** Hides reschedule / no-show and softens cancel copy for past-session backfill. */
   backfillMode?: boolean
+  /** When set, coaches pick the day this past workout was completed. */
+  completedDateField?: {
+    defaultValue: string
+    max: string
+  }
 }
 
 type SwapDraft = {
@@ -675,6 +680,7 @@ export function WorkoutLogForm({
   swapExercises = [],
   lastLoggedByExerciseId = {},
   backfillMode = false,
+  completedDateField,
 }: WorkoutLogFormProps) {
   const formRef = useRef<HTMLFormElement>(null)
   const primarySubmitRef = useRef<HTMLButtonElement>(null)
@@ -682,6 +688,9 @@ export function WorkoutLogForm({
     buildInitialRows(workout, defaultEntries, swapExercises)
   )
   const [notes, setNotes] = useState(defaultNotes ?? "")
+  const [completedDate, setCompletedDate] = useState(
+    completedDateField?.defaultValue ?? ""
+  )
   const [rescheduleDate, setRescheduleDate] = useState("")
   const [isEditing, setIsEditing] = useState(!isCompleted && allowEdit)
   const [saveAsTemplate, setSaveAsTemplate] = useState("0")
@@ -1184,6 +1193,25 @@ export function WorkoutLogForm({
           <input type="hidden" name="payload" value={payloadJson} readOnly />
           <input type="hidden" name="saveAsTemplate" value={saveAsTemplate} readOnly />
           <input type="hidden" name="templateTitle" value={templateTitle} readOnly />
+
+          {completedDateField ? (
+            <div className="space-y-1.5 rounded-md border bg-muted/10 p-4">
+              <Label htmlFor="completed-date">Completed date</Label>
+              <Input
+                id="completed-date"
+                name="completedDate"
+                type="date"
+                required
+                max={completedDateField.max}
+                value={completedDate}
+                onChange={(event) => setCompletedDate(event.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Record the day this assigned workout or session was actually
+                completed.
+              </p>
+            </div>
+          ) : null}
 
           {logFields}
 
