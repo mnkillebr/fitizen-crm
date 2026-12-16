@@ -192,7 +192,9 @@ export default function CoachClientTrainingPage() {
         templates={templates}
         assignError={assignError}
         getWorkoutHref={(workout) =>
-          `/dashboard/coach/client/${client.id}/workout/${workout.id}/log`
+          workout.status === "completed" && workout.completedLogId
+            ? `/dashboard/coach/client/${client.id}/workout-log/${workout.completedLogId}`
+            : `/dashboard/coach/client/${client.id}/workout/${workout.id}/log`
         }
       />
     </div>
