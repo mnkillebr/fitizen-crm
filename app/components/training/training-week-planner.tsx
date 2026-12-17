@@ -1,8 +1,9 @@
 import { CaretLeftIcon, CaretRightIcon, PlusIcon } from "@phosphor-icons/react"
-import { Link, useNavigate, useSearchParams } from "react-router"
-import { useMemo, useState } from "react"
+import { Link, useNavigate, useNavigation, useSearchParams } from "react-router"
+import { useEffect, useMemo, useRef, useState } from "react"
 
 import { AssignWorkoutSheet } from "~/components/training/assign-workout-sheet"
+import { ScheduleSessionSheet } from "~/components/training/schedule-session-sheet"
 import { Badge } from "~/components/ui/badge"
 import { Button } from "~/components/ui/button"
 import { cn } from "~/lib/utils"
@@ -27,6 +28,17 @@ type TrainingWeekPlannerProps = {
   workouts: TrainingWorkoutSummary[]
   templates?: WorkoutTemplateSelect[]
   assignError?: string | null
+  scheduleError?: string | null
+  scheduledSession?: boolean
+  timeZone?: string
+  unlinkedSessions?: Array<{
+    id: string
+    title: string
+    startsAt: string
+    dateKey: string
+    durationMinutes: number
+    location: "in_person" | "phone" | "video_call"
+  }>
   getWorkoutHref: (workout: TrainingWorkoutSummary) => string
   /** Member mode: build create URL for a day. */
   getCreateHref?: (date: string) => string
@@ -60,10 +72,12 @@ function WorkoutCard({
   workout,
   href,
   editHref,
+  onSchedule,
 }: {
   workout: TrainingWorkoutSummary
   href: string
   editHref?: string | null
+  onSchedule?: () => void
 }) {
   const displayStatus = getTrainingDisplayStatus(
     workout.status,
@@ -137,6 +151,17 @@ function WorkoutCard({
           <Link to={editHref}>Edit</Link>
         </Button>
       ) : null}
+      {onSchedule ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mt-2 w-full"
+          onClick={onSchedule}
+        >
+          Schedule session
+        </Button>
+      ) : null}
     </div>
   )
 }
@@ -150,14 +175,46 @@ export function TrainingWeekPlanner({
   workouts,
   templates = [],
   assignError,
+  scheduleError,
+  scheduledSession = false,
+  timeZone = "UTC",
+  unlinkedSessions = [],
   getWorkoutHref,
   getCreateHref,
   getEditHref,
   memberId,
 }: TrainingWeekPlannerProps) {
   const navigate = useNavigate()
+  const navigation = useNavigation()
   const [, setSearchParams] = useSearchParams()
   const [assignDate, setAssignDate] = useState<string | null>(null)
+  const [scheduleWorkout, setScheduleWorkout] =
+    useState<TrainingWorkoutSummary | null>(null)
+  const submittedScheduleRef = useRef(false)
+
+  useEffect(() => {
+    const intent = navigation.formData?.get("intent")
+    if (navigation.state !== "idle" && intent === "schedule-session") {
+      submittedScheduleRef.current = true
+      return
+    }
+
+    if (navigation.state === "idle" && submittedScheduleRef.current) {
+      if (scheduleError) {
+        submittedScheduleRef.current = false
+        return
+      }
+      if (scheduledSession) {
+        submittedScheduleRef.current = false
+        setScheduleWorkout(null)
+      }
+    }
+  }, [navigation.state, navigation.formData, scheduledSession, scheduleError])
+
+  const canScheduleWorkout = (workout: TrainingWorkoutSummary) =>
+    mode === "coach" &&
+    workout.kind === "assigned" &&
+    workout.status !== "completed"
 
   const workoutsByDay = useMemo(() => {
     const map = new Map<string, TrainingWorkoutSummary[]>()
@@ -299,6 +356,11 @@ export function TrainingWeekPlanner({
                           ? getEditHref(workout)
                           : null
                       }
+                      onSchedule={
+                        canScheduleWorkout(workout)
+                          ? () => setScheduleWorkout(workout)
+                          : undefined
+                      }
                     />
                   ))
                 ) : (
@@ -394,6 +456,11 @@ export function TrainingWeekPlanner({
                             ? getEditHref(workout)
                             : null
                         }
+                        onSchedule={
+                          canScheduleWorkout(workout)
+                            ? () => setScheduleWorkout(workout)
+                            : undefined
+                        }
                       />
                     ))}
                   </div>
@@ -414,6 +481,19 @@ export function TrainingWeekPlanner({
           workoutDate={assignDate ?? ""}
           templates={templates}
           formError={assignError}
+        />
+      ) : null}
+
+      {mode === "coach" ? (
+        <ScheduleSessionSheet
+          open={Boolean(scheduleWorkout)}
+          onOpenChange={(open) => {
+            if (!open) setScheduleWorkout(null)
+          }}
+          workout={scheduleWorkout}
+          timeZone={timeZone}
+          unlinkedSessions={unlinkedSessions}
+          formError={scheduleError}
         />
       ) : null}
     </div>

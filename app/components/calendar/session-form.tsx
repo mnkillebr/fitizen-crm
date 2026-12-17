@@ -421,15 +421,48 @@ export function SessionForm({
             {editing ? "Save session" : "Create session"}
           </Button>
           {editing ? (
-            <Button
-              type="submit"
-              name="intent"
-              value="delete-session"
-              variant="destructive"
-              disabled={busy}
-            >
-              Delete
-            </Button>
+            <>
+              <Button
+                type="submit"
+                name="intent"
+                value="cancel-session"
+                variant="outline"
+                disabled={busy}
+                onClick={(event) => {
+                  if (
+                    !window.confirm(
+                      editing.workoutId
+                        ? "Cancel this session? The linked workout will stay assigned so the client can still review or log it."
+                        : "Cancel this session?"
+                    )
+                  ) {
+                    event.preventDefault()
+                  }
+                }}
+              >
+                Cancel session
+              </Button>
+              <Button
+                type="submit"
+                name="intent"
+                value="delete-session"
+                variant="destructive"
+                disabled={busy}
+                onClick={(event) => {
+                  if (
+                    !window.confirm(
+                      editing.workoutId
+                        ? "Delete this session and its unfinished linked workout?"
+                        : "Delete this session?"
+                    )
+                  ) {
+                    event.preventDefault()
+                  }
+                }}
+              >
+                {editing.workoutId ? "Delete session and workout" : "Delete"}
+              </Button>
+            </>
           ) : null}
         </div>
       </Form>
