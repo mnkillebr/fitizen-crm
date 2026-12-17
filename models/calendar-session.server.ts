@@ -1,5 +1,10 @@
-import { and, asc, eq, gte, lte } from "drizzle-orm"
+import { and, asc, eq, gte, isNull, lte } from "drizzle-orm"
 
+import {
+  addMinutesToDate,
+  formatDateInputInTimeZone,
+  zonedDateTimeToUtc,
+} from "../app/lib/calendar-time"
 import db from "../db"
 import {
   CalendarSession,
@@ -11,7 +16,7 @@ import {
   WorkoutStatus,
   WorkoutStyle,
 } from "../db/schema"
-import { deleteWorkout } from "./workout.server"
+import { deleteWorkout, getCoachWorkoutForClient } from "./workout.server"
 
 export type CalendarSessionRow = typeof CalendarSession.$inferSelect
 export type CalendarSessionInsert = typeof CalendarSession.$inferInsert
@@ -204,10 +209,32 @@ export async function updateCalendarSession(
       )
     )
     .returning()
+
+  if (row?.workoutId) {
+    await db
+      .update(Workout)
+      .set({
+        workoutDate: row.startsAt,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(Workout.id, row.workoutId),
+          eq(Workout.coachId, coachId),
+          eq(Workout.memberId, row.memberId)
+        )
+      )
+  }
+
   return row
 }
 
-export async function deleteCalendarSession(coachId: string, sessionId: string) {
+
+export async function deleteCalendarSession(
+  coachId: string,
+  sessionId: string,
+  options?: { deleteLinkedWorkout?: boolean }
+) {
   const existing = await getCalendarSessionForCoach(coachId, sessionId)
   const session = existing[0]
   if (!session) return null
@@ -224,7 +251,7 @@ export async function deleteCalendarSession(coachId: string, sessionId: string) 
     )
     .returning()
 
-  if (linkedWorkoutId) {
+  if (options?.deleteLinkedWorkout && linkedWorkoutId) {
     const workouts = await db
       .select({
         id: Workout.id,
@@ -261,4 +288,120 @@ export async function deleteCalendarSession(coachId: string, sessionId: string) 
   }
 
   return row
+}
+
+export function listUnlinkedCalendarSessionsForMemberInRange(
+  coachId: string,
+  memberId: string,
+  rangeStart: Date,
+  rangeEnd: Date
+) {
+  return db
+    .select({
+      id: CalendarSession.id,
+      title: CalendarSession.title,
+      startsAt: CalendarSession.startsAt,
+      durationMinutes: CalendarSession.durationMinutes,
+      location: CalendarSession.location,
+    })
+    .from(CalendarSession)
+    .where(
+      and(
+        eq(CalendarSession.coachId, coachId),
+        eq(CalendarSession.memberId, memberId),
+        isNull(CalendarSession.workoutId),
+        gte(CalendarSession.startsAt, rangeStart),
+        lte(CalendarSession.startsAt, rangeEnd)
+      )
+    )
+    .orderBy(asc(CalendarSession.startsAt))
+}
+
+export async function scheduleSessionFromWorkout(input: {
+  coachId: string
+  memberId: string
+  workoutId: string
+  startDate: string
+  startTime: string
+  durationMinutes: number
+  location: (typeof SessionLocation.enumValues)[number]
+  timeZone: string
+}) {
+  const workout = await getCoachWorkoutForClient(
+    input.coachId,
+    input.memberId,
+    input.workoutId
+  )
+  if (!workout || workout.status === "completed") {
+    return { ok: false as const, reason: "workout_unavailable" as const }
+  }
+
+  const existingLinked = await db
+    .select({ id: CalendarSession.id })
+    .from(CalendarSession)
+    .where(
+      and(
+        eq(CalendarSession.coachId, input.coachId),
+        eq(CalendarSession.memberId, input.memberId),
+        eq(CalendarSession.workoutId, input.workoutId)
+      )
+    )
+    .limit(1)
+  if (existingLinked[0]) {
+    return { ok: true as const, sessionId: existingLinked[0].id }
+  }
+
+  const unlinked = await db
+    .select()
+    .from(CalendarSession)
+    .where(
+      and(
+        eq(CalendarSession.coachId, input.coachId),
+        eq(CalendarSession.memberId, input.memberId),
+        isNull(CalendarSession.workoutId)
+      )
+    )
+    .orderBy(asc(CalendarSession.startsAt))
+
+  const match = unlinked.find(
+    (session) =>
+      formatDateInputInTimeZone(session.startsAt, input.timeZone) ===
+      input.startDate
+  )
+
+  const now = new Date()
+  if (match) {
+    await db
+      .update(CalendarSession)
+      .set({ workoutId: input.workoutId, updatedAt: now })
+      .where(eq(CalendarSession.id, match.id))
+    await db
+      .update(Workout)
+      .set({ workoutDate: match.startsAt, updatedAt: now })
+      .where(eq(Workout.id, input.workoutId))
+    return { ok: true as const, sessionId: match.id }
+  }
+
+  const startsAt = zonedDateTimeToUtc(
+    input.startDate,
+    input.startTime,
+    input.timeZone
+  )
+  const created = await createCalendarSession({
+    coachId: input.coachId,
+    memberId: input.memberId,
+    workoutId: input.workoutId,
+    title: workout.title || "Training session",
+    description: workout.notes ?? null,
+    durationMinutes: input.durationMinutes,
+    location: input.location,
+    startsAt,
+    endsAt: addMinutesToDate(startsAt, input.durationMinutes),
+  })
+  await db
+    .update(Workout)
+    .set({ workoutDate: startsAt, updatedAt: now })
+    .where(eq(Workout.id, input.workoutId))
+
+  return { ok: true as const, sessionId: created.id }
 }

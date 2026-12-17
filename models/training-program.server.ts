@@ -1,9 +1,16 @@
-import { and, desc, eq, inArray } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm"
 
+import {
+  addMinutesToDate,
+  formatDateInputInTimeZone,
+  zonedDateTimeToUtc,
+} from "../app/lib/calendar-time"
+import { getServerTimeZone } from "../app/lib/training-week"
 import db from "../db"
 import type { ProgramQuestionnaire } from "../app/lib/program-questionnaire"
 import type { WorkoutBuilderPayload } from "../app/lib/workout-builder"
 import {
+  CalendarSession,
   MemberTrainingPrefs,
   TrainingProgram,
   TrainingProgramWorkout,
@@ -15,6 +22,8 @@ import {
   type TrainingProgramGenerationModeValue,
   type TrainingProgramStatusValue,
 } from "../db/schema"
+
+const PROGRAM_SESSION_START_TIME = "09:00"
 
 export type MemberTrainingPrefsSelect = typeof MemberTrainingPrefs.$inferSelect
 export type TrainingProgramSelect = typeof TrainingProgram.$inferSelect
@@ -256,6 +265,7 @@ export async function commitTrainingProgram(input: {
   memberId: string
   programId: string
   priorProgramId?: string | null
+  timeZone?: string | null
 }) {
   const program = await getTrainingProgramById(input.coachId, input.programId)
   if (!program) {
@@ -274,17 +284,49 @@ export async function commitTrainingProgram(input: {
     await archiveTrainingProgram(input.priorProgramId)
   }
 
+  const timeZone = input.timeZone || getServerTimeZone()
+  const questionnaire = program.questionnaire as ProgramQuestionnaire
+  const sessionMinutes = questionnaire.sessionMinutes || 60
+  const draftSessions = [...draft.sessions].sort((a, b) => {
+    const byDate = a.workoutDate.localeCompare(b.workoutDate)
+    if (byDate !== 0) return byDate
+    if (a.kind === b.kind) return 0
+    return a.kind === "strength" ? -1 : 1
+  })
+
   const created = await db.transaction(async (tx) => {
     const links: Array<typeof TrainingProgramWorkout.$inferInsert> = []
+    const unlinkedSessions = await tx
+      .select()
+      .from(CalendarSession)
+      .where(
+        and(
+          eq(CalendarSession.coachId, input.coachId),
+          eq(CalendarSession.memberId, input.memberId),
+          isNull(CalendarSession.workoutId)
+        )
+      )
+      .orderBy(asc(CalendarSession.startsAt))
 
-    for (const session of draft.sessions) {
-      const workoutDate = new Date(`${session.workoutDate}T12:00:00`)
+    const unlinkedByDate = new Map<string, typeof unlinkedSessions>()
+    for (const calendarSession of unlinkedSessions) {
+      const dateKey = formatDateInputInTimeZone(
+        calendarSession.startsAt,
+        timeZone
+      )
+      const list = unlinkedByDate.get(dateKey) ?? []
+      list.push(calendarSession)
+      unlinkedByDate.set(dateKey, list)
+    }
+
+    for (const session of draftSessions) {
+      const fallbackWorkoutDate = new Date(`${session.workoutDate}T12:00:00`)
       const [workout] = await tx
         .insert(Workout)
         .values({
           coachId: input.coachId,
           memberId: input.memberId,
-          workoutDate,
+          workoutDate: fallbackWorkoutDate,
           style: session.payload.style,
           status: "scheduled",
           title: session.payload.title || session.title,
@@ -330,6 +372,52 @@ export async function commitTrainingProgram(input: {
             }))
           )
         }
+      }
+
+      const available = unlinkedByDate.get(session.workoutDate) ?? []
+      const existingSession = available.shift()
+      if (existingSession) {
+        unlinkedByDate.set(session.workoutDate, available)
+        await tx
+          .update(CalendarSession)
+          .set({
+            workoutId: workout.id,
+            updatedAt: new Date(),
+          })
+          .where(eq(CalendarSession.id, existingSession.id))
+        await tx
+          .update(Workout)
+          .set({
+            workoutDate: existingSession.startsAt,
+            updatedAt: new Date(),
+          })
+          .where(eq(Workout.id, workout.id))
+      } else if (session.kind === "strength") {
+        const startsAt = zonedDateTimeToUtc(
+          session.workoutDate,
+          PROGRAM_SESSION_START_TIME,
+          timeZone
+        )
+        await tx.insert(CalendarSession).values({
+          coachId: input.coachId,
+          memberId: input.memberId,
+          workoutId: workout.id,
+          title: session.payload.title || session.title,
+          description: session.payload.notes ?? null,
+          durationMinutes: sessionMinutes,
+          location: "in_person",
+          startsAt,
+          endsAt: addMinutesToDate(startsAt, sessionMinutes),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        })
+        await tx
+          .update(Workout)
+          .set({
+            workoutDate: startsAt,
+            updatedAt: new Date(),
+          })
+          .where(eq(Workout.id, workout.id))
       }
 
       links.push({

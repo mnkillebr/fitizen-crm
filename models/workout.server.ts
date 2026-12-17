@@ -1,7 +1,12 @@
 import { and, asc, count, desc, eq, gte, inArray, lte, ne, or } from "drizzle-orm"
 
 import db from "../db"
-import { formatDateInputInTimeZone } from "../app/lib/calendar-time"
+import {
+  addMinutesToDate,
+  formatDateInputInTimeZone,
+  formatTimeInputInTimeZone,
+  zonedDateTimeToUtc,
+} from "../app/lib/calendar-time"
 import type { WorkoutBuilderPayload } from "../app/lib/workout-builder"
 import type { WorkoutLogEntryPayload } from "../app/lib/workout-log-form"
 import {
@@ -620,7 +625,8 @@ export async function getTrainingWorkoutsForClientInRange(
   coachId: string,
   memberId: string,
   rangeStart: Date,
-  rangeEnd: Date
+  rangeEnd: Date,
+  timeZone?: string
 ): Promise<TrainingWorkoutSummary[]> {
   const workouts = await db
     .select({
@@ -685,7 +691,8 @@ export async function getTrainingWorkoutsForClientInRange(
           eq(WorkoutLog.status, "completed"),
           inArray(WorkoutLog.workoutId, workoutIds)
         )
-      ),
+      )
+      .orderBy(desc(WorkoutLog.completedAt)),
   ])
 
   const sessionIdByWorkoutId = new Map<string, string>()
@@ -732,15 +739,15 @@ export async function getTrainingWorkoutsForClientInRange(
     blocksByWorkoutId.set(block.workoutId, existing)
   }
 
-  const timeZone =
-    Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+  const resolvedTimeZone =
+    timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
 
   return workouts.map((workout) => {
     const workoutBlocks = blocksByWorkoutId.get(workout.id) ?? []
     const sessionId = sessionIdByWorkoutId.get(workout.id) ?? null
     return {
       ...workout,
-      dateKey: formatDateInputInTimeZone(workout.workoutDate, timeZone),
+      dateKey: formatDateInputInTimeZone(workout.workoutDate, resolvedTimeZone),
       kind: sessionId ? ("session" as const) : ("assigned" as const),
       sessionId,
       completedLogId: completedLogIdByWorkoutId.get(workout.id) ?? null,
@@ -1092,6 +1099,22 @@ export function getActiveLogForWorkout(workoutId: string) {
     .where(and(eq(WorkoutLog.workoutId, workoutId), eq(WorkoutLog.status, "in_progress")))
 }
 
+export async function getCompletedLogIdForWorkout(workoutId: string) {
+  const [row] = await db
+    .select({ id: WorkoutLog.id })
+    .from(WorkoutLog)
+    .where(
+      and(
+        eq(WorkoutLog.workoutId, workoutId),
+        eq(WorkoutLog.status, "completed")
+      )
+    )
+    .orderBy(desc(WorkoutLog.completedAt))
+    .limit(1)
+
+  return row?.id ?? null
+}
+
 export async function getCoachWorkoutLog(
   coachId: string,
   memberId: string,
@@ -1341,7 +1364,8 @@ export async function rescheduleWorkout(
   coachId: string,
   memberId: string,
   workoutId: string,
-  newDate: Date
+  newDate: Date,
+  timeZone?: string
 ) {
   const workout = await getCoachWorkoutForClient(coachId, memberId, workoutId)
   if (!workout) {
@@ -1360,11 +1384,47 @@ export async function rescheduleWorkout(
   }
 
   const now = new Date()
+  const resolvedTimeZone =
+    timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+  const linkedSessions = await db
+    .select()
+    .from(CalendarSession)
+    .where(
+      and(
+        eq(CalendarSession.coachId, coachId),
+        eq(CalendarSession.memberId, memberId),
+        eq(CalendarSession.workoutId, workoutId)
+      )
+    )
+    .limit(1)
+  const linkedSession = linkedSessions[0]
+  let workoutDate = newDate
+
+  if (linkedSession) {
+    const dateKey = `${newDate.getFullYear()}-${String(newDate.getMonth() + 1).padStart(2, "0")}-${String(newDate.getDate()).padStart(2, "0")}`
+    const time = formatTimeInputInTimeZone(linkedSession.startsAt, resolvedTimeZone)
+    const startsAt = zonedDateTimeToUtc(dateKey, time, resolvedTimeZone)
+    const endsAt = addMinutesToDate(startsAt, linkedSession.durationMinutes)
+    await db
+      .update(CalendarSession)
+      .set({
+        startsAt,
+        endsAt,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(CalendarSession.id, linkedSession.id),
+          eq(CalendarSession.coachId, coachId)
+        )
+      )
+    workoutDate = startsAt
+  }
 
   const [updated] = await db
     .update(Workout)
     .set({
-      workoutDate: newDate,
+      workoutDate,
       status: "scheduled",
       updatedAt: now,
     })
