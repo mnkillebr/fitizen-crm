@@ -265,12 +265,14 @@ export async function action({ request }: Route.ActionArgs) {
     return { ok: true, intent } satisfies ActionResult
   }
 
-  if (intent === "delete-session") {
+  if (intent === "delete-session" || intent === "cancel-session") {
     const id = formData.get("id")?.toString()
     if (!id) {
       return { intent, formError: "Missing session id." } satisfies ActionResult
     }
-    await deleteCalendarSession(user.id, id)
+    await deleteCalendarSession(user.id, id, {
+      deleteLinkedWorkout: intent === "delete-session",
+    })
     return { ok: true, intent } satisfies ActionResult
   }
 
