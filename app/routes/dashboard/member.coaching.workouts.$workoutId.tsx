@@ -33,7 +33,10 @@ import {
   markMissedScheduledWorkoutsForMember,
   startMemberWorkoutLog,
 } from "../../../models/member-coaching.server"
-import { getMemberWorkout } from "../../../models/workout.server"
+import {
+  getCompletedLogIdForWorkout,
+  getMemberWorkout,
+} from "../../../models/workout.server"
 import db from "../../../db"
 import { CalendarSession } from "../../../db/schema"
 
@@ -44,6 +47,13 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const workout = await getMemberWorkout(user.id, params.workoutId)
   if (!workout) {
     throw new Response("Workout not found", { status: 404 })
+  }
+
+  if (workout.status === "completed") {
+    const completedLogId = await getCompletedLogIdForWorkout(params.workoutId)
+    if (completedLogId) {
+      throw redirect(`/dashboard/member/workout-log/${completedLogId}`)
+    }
   }
 
   const [activeLog, linkedSessions] = await Promise.all([

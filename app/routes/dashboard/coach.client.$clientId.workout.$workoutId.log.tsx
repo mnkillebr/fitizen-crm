@@ -32,6 +32,7 @@ import {
   completeWorkoutLog,
   getActiveLogForWorkout,
   getCoachWorkoutForClient,
+  getCompletedLogIdForWorkout,
   getLastLoggedSetsForExercises,
   getWorkoutLogWithEntries,
   markWorkoutNoShow,
@@ -103,6 +104,15 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 
   if (!workout) {
     throw new Response("Workout not found", { status: 404 })
+  }
+
+  if (workout.status === "completed") {
+    const completedLogId = await getCompletedLogIdForWorkout(params.workoutId)
+    if (completedLogId) {
+      throw redirect(
+        `/dashboard/coach/client/${params.clientId}/workout-log/${completedLogId}`
+      )
+    }
   }
 
   const existingActiveLogs = await getActiveLogForWorkout(params.workoutId)
@@ -278,7 +288,8 @@ export async function action({ request, params }: Route.ActionArgs) {
       user.id,
       params.clientId,
       params.workoutId,
-      newDate
+      newDate,
+      coachTimeZone(user.timeZone)
     )
 
     if (!result) {

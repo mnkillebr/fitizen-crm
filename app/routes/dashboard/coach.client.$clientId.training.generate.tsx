@@ -126,6 +126,7 @@ export async function action({ request, params }: Route.ActionArgs) {
       memberId: params.clientId,
       programId,
       priorProgramId: program.priorProgramId,
+      timeZone: user.timeZone,
     })
 
     if (!result.ok) {

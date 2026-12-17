@@ -65,7 +65,9 @@ export default function MemberCoachingTrainingPage() {
         days={days}
         workouts={workouts}
         getWorkoutHref={(workout) =>
-          `/dashboard/member/coaching/workouts/${workout.id}`
+          workout.status === "completed" && workout.completedLogId
+            ? `/dashboard/member/workout-log/${workout.completedLogId}`
+            : `/dashboard/member/coaching/workouts/${workout.id}`
         }
         getCreateHref={(date) =>
           `/dashboard/member/coaching/training/new?date=${date}`
