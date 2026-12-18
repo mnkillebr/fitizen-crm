@@ -7,6 +7,7 @@ import {
 import { lazy, Suspense } from "react"
 import { Link, useSearchParams } from "react-router"
 
+import { StrengthTrendTooltip } from "~/components/strength-trend-tooltip"
 import type { StrengthTrendSlide } from "~/lib/strength-trends"
 import {
   createTrendsSearchParams,
@@ -319,6 +320,15 @@ export function StrengthTrends({
                           series={slide.chart.series}
                           emptyMessage={slide.chart.emptyMessage}
                           showChangePercent
+                          tooltipContent={
+                            <StrengthTrendTooltip
+                              metricLabel={
+                                slide.chart.config[
+                                  slide.chart.series[0]?.dataKey ?? ""
+                                ]?.label
+                              }
+                            />
+                          }
                         />
                       </Suspense>
                     </div>

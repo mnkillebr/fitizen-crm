@@ -44,6 +44,20 @@ export type StrengthTrendSeries = {
   showDots?: boolean
 }
 
+export type StrengthTrendSetDetail = {
+  label: string
+  effort: string
+  load: string
+  usedForEstimate?: boolean
+}
+
+export type StrengthTrendChartRow = {
+  date: string
+  changePercent: number | null
+  sets: StrengthTrendSetDetail[]
+  [key: string]: string | number | null | StrengthTrendSetDetail[]
+}
+
 export type StrengthTrendSlide = {
   index: number
   exerciseId: string
@@ -54,7 +68,7 @@ export type StrengthTrendSlide = {
   value: string
   chart: {
     config: StrengthChartConfig
-    data: Array<Record<string, string | number | null>>
+    data: StrengthTrendChartRow[]
     xAxisKey: string
     series: StrengthTrendSeries[]
     emptyMessage: string
@@ -193,6 +207,141 @@ function formatChartDate(value: Date | string) {
   })
 }
 
+function sessionKeyForCompletedAt(value: Date | string | null) {
+  if (!value) return null
+  return new Date(value).toISOString()
+}
+
+function entryMatchesMetric(
+  entry: ExerciseLogVolumePoint,
+  metric: StrengthMetric
+) {
+  if (metric === "duration") {
+    if (entry.prescriptionMode) return entry.prescriptionMode === "time"
+    return (
+      entry.actualDurationSeconds !== null &&
+      entry.actualReps === null &&
+      entry.actualDistance === null
+    )
+  }
+
+  if (metric === "work") {
+    if (entry.prescriptionMode) return entry.prescriptionMode === "distance"
+    return (
+      entry.actualDistance !== null &&
+      entry.actualDurationSeconds === null &&
+      entry.actualReps === null
+    )
+  }
+
+  if (entry.prescriptionMode) return entry.prescriptionMode === "reps"
+  return (
+    entry.actualReps !== null &&
+    entry.actualDurationSeconds === null &&
+    entry.actualDistance === null
+  )
+}
+
+function formatLoad(actualWeight: number | null) {
+  if (actualWeight != null && actualWeight > 0) {
+    return `${actualWeight.toLocaleString(undefined, {
+      maximumFractionDigits: 1,
+    })} lbs`
+  }
+  return "bodyweight"
+}
+
+function formatSetLabel(index: number) {
+  return `Set ${index + 1}`
+}
+
+function formatEffort(entry: ExerciseLogVolumePoint, metric: StrengthMetric) {
+  if (metric === "duration") {
+    return entry.actualDurationSeconds != null
+      ? `${entry.actualDurationSeconds} seconds`
+      : "—"
+  }
+  if (metric === "work") {
+    return entry.actualDistance != null ? `${entry.actualDistance} yards` : "—"
+  }
+  return entry.actualReps != null ? `${entry.actualReps} reps` : "—"
+}
+
+function isEstimateCandidate(entry: ExerciseLogVolumePoint) {
+  return (
+    entry.actualReps != null &&
+    entry.actualReps > 0 &&
+    entry.actualWeight != null &&
+    entry.actualWeight > 0
+  )
+}
+
+function findEstimateSetIndex(entries: ExerciseLogVolumePoint[]) {
+  let bestIndex = -1
+  let bestWeight = 0
+  let bestReps = 0
+
+  entries.forEach((entry, index) => {
+    if (!isEstimateCandidate(entry) || entry.actualWeight == null || entry.actualReps == null) {
+      return
+    }
+    if (
+      bestIndex < 0 ||
+      entry.actualWeight > bestWeight ||
+      (entry.actualWeight === bestWeight && entry.actualReps > bestReps)
+    ) {
+      bestIndex = index
+      bestWeight = entry.actualWeight
+      bestReps = entry.actualReps
+    }
+  })
+
+  return bestIndex
+}
+
+function buildSetDetails(
+  entries: ExerciseLogVolumePoint[],
+  metric: StrengthMetric
+): StrengthTrendSetDetail[] {
+  const estimateIndex = metric === "e1rm" ? findEstimateSetIndex(entries) : -1
+
+  return entries.map((entry, index) => ({
+    label: formatSetLabel(index),
+    effort: formatEffort(entry, metric),
+    load: formatLoad(entry.actualWeight),
+    usedForEstimate: index === estimateIndex ? true : undefined,
+  }))
+}
+
+function groupMetricEntriesBySession(
+  logEntries: ExerciseLogVolumePoint[],
+  metric: StrengthMetric
+) {
+  const grouped = new Map<string, ExerciseLogVolumePoint[]>()
+
+  for (const entry of logEntries) {
+    if (!entryMatchesMetric(entry, metric)) continue
+    const sessionKey = sessionKeyForCompletedAt(entry.completedAt)
+    if (!sessionKey) continue
+
+    if (metric === "duration") {
+      if (entry.actualDurationSeconds == null || entry.actualDurationSeconds <= 0) {
+        continue
+      }
+    } else if (metric === "work") {
+      if (entry.actualDistance == null || entry.actualDistance <= 0) continue
+    } else if (metric === "e1rm") {
+      if (!isEstimateCandidate(entry)) continue
+    }
+
+    const list = grouped.get(sessionKey) ?? []
+    list.push(entry)
+    grouped.set(sessionKey, list)
+  }
+
+  return grouped
+}
+
 export function resolveTrendSelections(
   searchParams: URLSearchParams,
   exercises: LoggedExerciseOption[]
@@ -229,63 +378,42 @@ export function buildStrengthTrendSlides(
       "Exercise"
     const def = metricDefs[selection.metric]
     const logEntries = logsByExerciseId[selection.exerciseId] ?? []
-    let rawPoints: Array<{ date: Date | string; value: number }> = []
+    const metricEntries = logEntries.filter((entry) =>
+      entryMatchesMetric(entry, selection.metric)
+    )
+    const setsBySession = groupMetricEntriesBySession(
+      logEntries,
+      selection.metric
+    )
+    let rawPoints: Array<{
+      date: Date | string
+      value: number
+      sessionKey: string
+    }> = []
 
     if (selection.metric === "volume") {
-      const repsEntries = logEntries.filter(
-        (entry) => {
-          if (entry.prescriptionMode) {
-            return entry.prescriptionMode === "reps"
-          } else {
-            return entry.actualReps !== null && entry.actualDurationSeconds === null && entry.actualDistance === null
-          }
-        }
-      )
-      rawPoints = calculateVolumeLifted(repsEntries).map((point) => ({
+      rawPoints = calculateVolumeLifted(metricEntries).map((point) => ({
         date: point.date,
         value: point.totalVolume,
+        sessionKey: new Date(point.date).toISOString(),
       }))
     } else if (selection.metric === "duration") {
-      const timeEntries = logEntries.filter(
-        (entry) => {
-          if (entry.prescriptionMode) {
-            return entry.prescriptionMode === "time"
-          } else {
-            return entry.actualDurationSeconds !== null && entry.actualReps === null && entry.actualDistance === null
-          }
-        }
-      )
-      rawPoints = calculateVolumeDuration(timeEntries).map((point) => ({
+      rawPoints = calculateVolumeDuration(metricEntries).map((point) => ({
         date: point.date,
         value: point.totalDuration,
+        sessionKey: new Date(point.date).toISOString(),
       }))
     } else if (selection.metric === "work") {
-      const distanceEntries = logEntries.filter(
-        (entry) => {
-          if (entry.prescriptionMode) {
-            return entry.prescriptionMode === "distance"
-          } else {
-            return entry.actualDistance !== null && entry.actualDurationSeconds === null && entry.actualReps === null
-          }
-        }
-      )
-      rawPoints = calculateWorkVolume(distanceEntries).map((point) => ({
+      rawPoints = calculateWorkVolume(metricEntries).map((point) => ({
         date: point.date,
         value: point.totalWorkVolume,
+        sessionKey: new Date(point.date).toISOString(),
       }))
     } else {
-      const repsEntries = logEntries.filter(
-          (entry) => {
-            if (entry.prescriptionMode) {
-              return entry.prescriptionMode === "reps"
-            } else {
-              return entry.actualReps !== null && entry.actualDurationSeconds === null && entry.actualDistance === null
-            }
-          }
-        )
-      rawPoints = calculateEstimatedOneRepMax(repsEntries).map((point) => ({
+      rawPoints = calculateEstimatedOneRepMax(metricEntries).map((point) => ({
         date: point.date,
         value: point.estimatedOneRepMax,
+        sessionKey: new Date(point.date).toISOString(),
       }))
     }
 
@@ -298,9 +426,19 @@ export function buildStrengthTrendSlides(
           selection.metric === "e1rm"
             ? Number(point.value.toFixed(1))
             : Math.round(point.value),
+        sessionKey: point.sessionKey,
       })),
       def.seriesKey
-    )
+    ).map((row) => {
+      const { sessionKey, ...chartRow } = row
+      return {
+        ...chartRow,
+        sets: buildSetDetails(
+          setsBySession.get(sessionKey) ?? [],
+          selection.metric
+        ),
+      }
+    })
 
     const latest = rawPoints.at(-1)?.value
 
