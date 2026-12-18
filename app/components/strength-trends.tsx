@@ -167,7 +167,7 @@ export function StrengthTrends({
   }
 
   return (
-    <Card>
+    <Card className="overflow-visible">
       <CardHeader>
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -209,7 +209,7 @@ export function StrengthTrends({
         </div>
       </CardHeader>
       <CardContent>
-        <div className="overflow-hidden">
+        <div className="overflow-x-clip">
           <div
             className="flex transition-transform duration-300 ease-out"
             style={{ transform: `translateX(-${trendIndex * 100}%)` }}
@@ -230,7 +230,7 @@ export function StrengthTrends({
                                 (exercise) => exercise.id === slide.exerciseId
                               ) ?? null
                             }
-                            onValueChange={(exercise) => {
+                            onValueChange={(exercise: LoggedExerciseOption) => {
                               if (!exercise) return
                               updateSearchParams({
                                 exercise: {
@@ -240,8 +240,8 @@ export function StrengthTrends({
                                 trendIndex: slide.index,
                               })
                             }}
-                            itemToStringLabel={(exercise) => exercise.name}
-                            isItemEqualToValue={(a, b) => a.id === b.id}
+                            itemToStringLabel={(exercise: LoggedExerciseOption) => exercise.name}
+                            isItemEqualToValue={(a: LoggedExerciseOption, b: LoggedExerciseOption) => a.id === b.id}
                           >
                             <ComboboxInput
                               placeholder="Search exercises…"
@@ -251,7 +251,7 @@ export function StrengthTrends({
                             <ComboboxContent>
                               <ComboboxEmpty>No exercises found</ComboboxEmpty>
                               <ComboboxList>
-                                {(exercise) => (
+                                {(exercise: LoggedExerciseOption) => (
                                   <ComboboxItem
                                     key={exercise.id}
                                     value={exercise}

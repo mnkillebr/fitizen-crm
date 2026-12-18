@@ -91,6 +91,8 @@ export function TrendChart({
         />
         <ChartTooltip
           cursor={false}
+          allowEscapeViewBox={{ x: false, y: true }}
+          wrapperStyle={{ zIndex: 50 }}
           content={
             tooltipContent ?? (
               <ChartTooltipContent
