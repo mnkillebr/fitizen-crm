@@ -13,11 +13,16 @@ import { Button } from "~/components/ui/button"
 import { requireApprovedCoach } from "~/lib/auth.server"
 import { generateProgramDraft } from "~/lib/program-generate.server"
 import {
+  loadGenerateTrackContext,
+  persistResolvedTrackLevels,
+} from "~/lib/program-generate-prepare.server"
+import {
   getSplitByKey,
   parseProgramQuestionnaire,
 } from "~/lib/program-questionnaire"
 import { getCoachClientById } from "../../../models/client.server"
 import { getCoachExercises } from "../../../models/exercise.server"
+import { listCoachProgressionTracks } from "../../../models/progression-track.server"
 import {
   archiveTrainingProgram,
   commitTrainingProgram,
@@ -46,7 +51,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const defaultMode =
     searchParams.get("mode") === "continue" ? ("continue" as const) : ("fresh" as const)
 
-  const [prefs, priorProgram, exercises] = await Promise.all([
+  const [prefs, priorProgram, exercises, progressionTracks] = await Promise.all([
     getMemberTrainingPrefs(params.clientId),
     getLatestTrainingProgram(user.id, params.clientId, [
       "active",
@@ -54,7 +59,19 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       "draft",
     ]),
     getCoachExercises(user.id),
+    listCoachProgressionTracks(user.id),
   ])
+
+  const canContinue = Boolean(
+    priorProgram &&
+      (priorProgram.status === "active" || priorProgram.status === "archived")
+  )
+
+  const trackContext = await loadGenerateTrackContext(
+    params.clientId,
+    progressionTracks,
+    canContinue ? priorProgram!.id : null
+  )
 
   let draftProgram = null
   if (draftId) {
@@ -68,11 +85,6 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     exercises.map((exercise) => [exercise.id, exercise.name])
   )
 
-  const canContinue = Boolean(
-    priorProgram &&
-      (priorProgram.status === "active" || priorProgram.status === "archived")
-  )
-
   return {
     client,
     prefs,
@@ -82,6 +94,9 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     draftProgramId: draftProgram?.id ?? null,
     draft: (draftProgram?.draftPayload as ProgramDraftPayload | null) ?? null,
     exerciseNames,
+    progressionTracks,
+    memberTrackLevels: trackContext.memberTrackLevels,
+    priorTrackIds: trackContext.priorTrackIds,
   }
 }
 
@@ -165,23 +180,33 @@ export async function action({ request, params }: Route.ActionArgs) {
       } satisfies ActionData
     }
 
-    await upsertMemberTrainingPrefs(params.clientId, {
-      frequency: questionnaire.frequency,
-      sessionMinutes: questionnaire.sessionMinutes,
-      splitKey: questionnaire.splitKey,
-      sport: questionnaire.sport === "none" ? null : questionnaire.sport,
-      recurrenceCadence: questionnaire.recurrenceCadence,
-      weeklyCardioMinutes: questionnaire.weeklyCardioMinutes,
-      experienceBand: questionnaire.experienceBand,
-      preferredWeekdays: questionnaire.preferredWeekdays,
-    })
+    const [, exercises, tracks] = await Promise.all([
+      upsertMemberTrainingPrefs(params.clientId, {
+        frequency: questionnaire.frequency,
+        sessionMinutes: questionnaire.sessionMinutes,
+        splitKey: questionnaire.splitKey,
+        sport: questionnaire.sport === "none" ? null : questionnaire.sport,
+        recurrenceCadence: questionnaire.recurrenceCadence,
+        weeklyCardioMinutes: questionnaire.weeklyCardioMinutes,
+        experienceBand: questionnaire.experienceBand,
+        preferredWeekdays: questionnaire.preferredWeekdays,
+      }),
+      getCoachExercises(user.id),
+      listCoachProgressionTracks(user.id),
+    ])
 
-    const exercises = await getCoachExercises(user.id)
+    const questionnaireWithLevels = await persistResolvedTrackLevels(
+      params.clientId,
+      questionnaire,
+      tracks
+    )
+
     const { programId } = await generateProgramDraft({
       coachId: user.id,
       memberId: params.clientId,
-      questionnaire,
+      questionnaire: questionnaireWithLevels,
       exercises,
+      tracks,
     })
 
     throw redirect(
@@ -202,6 +227,9 @@ export default function CoachClientGenerateProgramPage() {
     draftProgramId,
     draft,
     exerciseNames,
+    progressionTracks,
+    memberTrackLevels,
+    priorTrackIds,
   } = useLoaderData<typeof loader>()
   const actionData = useActionData<typeof action>()
   const [searchParams] = useSearchParams()
@@ -232,6 +260,9 @@ export default function CoachClientGenerateProgramPage() {
         draft={draft}
         formError={actionData?.formError}
         exerciseNames={exerciseNames}
+        progressionTracks={progressionTracks}
+        memberTrackLevels={memberTrackLevels}
+        priorTrackIds={priorTrackIds}
       />
     </div>
   )
