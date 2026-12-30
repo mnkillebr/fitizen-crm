@@ -6,7 +6,6 @@ import {
   type BlueprintSlot,
   type PlaneBias,
 } from "~/lib/program-blueprint"
-import type { GenerateProgressHandler } from "~/lib/program-generate-progress"
 import {
   isCanonicalWeek,
   recurrenceVariant,
@@ -461,25 +460,8 @@ export async function generateProgramDraft(input: {
   questionnaire: ProgramQuestionnaire
   exercises: ExerciseSelect[]
   tracks?: ProgressionTrackWithEntries[]
-  onProgress?: GenerateProgressHandler
 }): Promise<{ programId: string; draft: ProgramDraftPayload }> {
-  const { questionnaire, exercises, tracks = [], onProgress } = input
-  const emit = async (
-    event: Parameters<NonNullable<GenerateProgressHandler>>[0]
-  ) => {
-    await onProgress?.(event)
-  }
-
-  const exerciseNameById = new Map(
-    exercises.map((exercise) => [exercise.id, exercise.name])
-  )
-
-  await emit({
-    type: "step",
-    id: "prepare",
-    title: "Preparing program preferences",
-    status: "running",
-  })
+  const { questionnaire, exercises, tracks = [] } = input
 
   const excludeExerciseIds: string[] = []
   let startingRpeOverride: number | undefined
@@ -496,24 +478,6 @@ export async function generateProgramDraft(input: {
     }
   }
 
-  await emit({
-    type: "step",
-    id: "prepare",
-    title: "Prepared program preferences",
-    status: "done",
-    description:
-      questionnaire.generationMode === "continue"
-        ? "Continuing from current track rungs"
-        : undefined,
-  })
-
-  await emit({
-    type: "step",
-    id: "blueprint",
-    title: "Building 4-week blueprint",
-    status: "running",
-  })
-
   const preferredTracks = tracks.filter((track) =>
     (questionnaire.preferredTrackIds ?? []).includes(track.id)
   )
@@ -525,14 +489,6 @@ export async function generateProgramDraft(input: {
   for (const session of blueprint.sessions) {
     session.slots = applyPreferredTrackOverrides(session.slots, preferredTracks)
   }
-
-  await emit({
-    type: "step",
-    id: "blueprint",
-    title: "Built 4-week blueprint",
-    status: "done",
-    description: `${blueprint.sessions.length} sessions`,
-  })
 
   const sessionDates = scheduleSessionDates(
     questionnaire.startDate,
@@ -553,39 +509,17 @@ export async function generateProgramDraft(input: {
   /** Cache of slot exercise IDs keyed by variant:dayIndex:slotIndex */
   const pickCache = new Map<string, string[]>()
 
-  await emit({
-    type: "step",
-    id: "select",
-    title: `Selecting exercises (${cadence} recurrence)`,
-    status: "running",
-    description: `0 / ${blueprint.sessions.length}`,
-  })
-
   for (let i = 0; i < blueprint.sessions.length; i += 1) {
     const session = blueprint.sessions[i]
-    const sessionId = `session-${session.weekIndex}-${session.dayIndex}`
     const workoutDate = sessionDates[i] ?? sessionDates[sessionDates.length - 1]
     const variant = recurrenceVariant(cadence, session.weekIndex)
     const canonical = isCanonicalWeek(cadence, session.weekIndex)
     const usedInSession = new Set<string>()
     const slotPicks: SlotPick[] = []
 
-    await emit({
-      type: "step",
-      id: sessionId,
-      parentId: "select",
-      title: canonical
-        ? `Building ${session.title}`
-        : `Locking ${session.title} from variant ${variant === 0 ? "A" : "B"}`,
-      status: "running",
-      description: session.planeBias,
-    })
-
     if (canonical) {
       for (let slotIndex = 0; slotIndex < session.slots.length; slotIndex += 1) {
         const slot = session.slots[slotIndex]
-        const slotLabel = slot.label ?? slot.role
-        const slotId = `${sessionId}-slot-${slotIndex}`
         const pool = buildCandidatePool(
           exercises,
           slot,
@@ -601,20 +535,6 @@ export async function generateProgramDraft(input: {
           usedInSession
         )
 
-        const names = exerciseIds
-          .map((id) => exerciseNameById.get(id) ?? "Exercise")
-          .join(", ")
-
-        await emit({
-          type: "step",
-          id: slotId,
-          parentId: sessionId,
-          title: `Chose ${slotLabel}`,
-          status: "done",
-          description: "progression",
-          detail: names,
-        })
-
         pickCache.set(
           slotCacheKey(variant, session.dayIndex, slotIndex),
           exerciseIds
@@ -622,21 +542,11 @@ export async function generateProgramDraft(input: {
         slotPicks.push({ slot, exerciseIds })
       }
     } else {
-      const sourceWeek = variant === 0 ? 1 : 2
       for (let slotIndex = 0; slotIndex < session.slots.length; slotIndex += 1) {
         const key = slotCacheKey(variant, session.dayIndex, slotIndex)
         const exerciseIds = pickCache.get(key) ?? []
         slotPicks.push({ slot: session.slots[slotIndex], exerciseIds })
       }
-
-      await emit({
-        type: "step",
-        id: `${sessionId}-lock`,
-        parentId: sessionId,
-        title: `Locked ${session.title} from W${sourceWeek} (${cadence})`,
-        status: "done",
-        description: `${slotPicks.length} slots`,
-      })
     }
 
     draftSessions.push({
@@ -654,34 +564,7 @@ export async function generateProgramDraft(input: {
         beginner
       ),
     })
-
-    await emit({
-      type: "step",
-      id: sessionId,
-      parentId: "select",
-      title: canonical
-        ? `Built ${session.title}`
-        : `Mirrored ${session.title}`,
-      status: "done",
-      description: `${slotPicks.length} slots`,
-    })
-
-    await emit({
-      type: "step",
-      id: "select",
-      title: `Selecting exercises (${cadence} recurrence)`,
-      status: "running",
-      description: `${i + 1} / ${blueprint.sessions.length}`,
-    })
   }
-
-  await emit({
-    type: "step",
-    id: "select",
-    title: "Selected exercises for all sessions",
-    status: "done",
-    description: `${blueprint.sessions.length} sessions`,
-  })
 
   for (let i = 0; i < blueprint.cardioWeeks.length; i += 1) {
     const cardio = blueprint.cardioWeeks[i]
@@ -707,13 +590,6 @@ export async function generateProgramDraft(input: {
 
   const draft: ProgramDraftPayload = { sessions: draftSessions }
 
-  await emit({
-    type: "step",
-    id: "save",
-    title: "Saving draft program",
-    status: "running",
-  })
-
   const program = await createDraftTrainingProgram({
     coachId: input.coachId,
     memberId: input.memberId,
@@ -722,13 +598,6 @@ export async function generateProgramDraft(input: {
     priorProgramId: questionnaire.priorProgramId,
     questionnaire,
     draftPayload: draft,
-  })
-
-  await emit({
-    type: "step",
-    id: "save",
-    title: "Saved draft program",
-    status: "done",
   })
 
   return { programId: program.id, draft }

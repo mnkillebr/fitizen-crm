@@ -1,7 +1,6 @@
-import { useMemo, useState, type FormEvent } from "react"
-import { Form, Link, useNavigate, useNavigation } from "react-router"
+import { useMemo, useState } from "react"
+import { Form, Link, useNavigation } from "react-router"
 
-import { ProgramGenerateProgressTrace } from "~/components/training/program-generate-progress-trace"
 import { Badge } from "~/components/ui/badge"
 import { Button } from "~/components/ui/button"
 import {
@@ -22,7 +21,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select"
-import type { GenerateProgressStep } from "~/lib/program-generate-progress"
 import {
   defaultSplitKeyForFrequency,
   defaultWeekdaysForFrequency,
@@ -85,7 +83,6 @@ export function ProgramGenerateWizard({
   priorTrackIds = [],
 }: ProgramGenerateWizardProps) {
   const navigation = useNavigation()
-  const navigate = useNavigate()
   const isSubmitting = navigation.state === "submitting"
 
   const initialFrequency = (prefs?.frequency ?? 3) as ProgramFrequency
@@ -100,9 +97,6 @@ export function ProgramGenerateWizard({
     useState<ProgramRecurrenceCadenceValue>(
       prefs?.recurrenceCadence ?? "biweekly"
     )
-  const [isGenerating, setIsGenerating] = useState(false)
-  const [progressSteps, setProgressSteps] = useState<GenerateProgressStep[]>([])
-  const [generateError, setGenerateError] = useState<string | null>(null)
   const [trackLevels, setTrackLevels] = useState<Record<string, number>>(() => {
     const initial: Record<string, number> = {}
     for (const track of progressionTracks) {
@@ -120,133 +114,6 @@ export function ProgramGenerateWizard({
     prefs?.preferredWeekdays?.length
       ? prefs.preferredWeekdays
       : defaultWeekdaysForFrequency(frequency)
-
-  async function handleGenerateSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = event.currentTarget
-    const formData = new FormData(form)
-
-    setIsGenerating(true)
-    setGenerateError(null)
-    setProgressSteps([])
-
-    let streamError: string | null = null
-
-    try {
-      const response = await fetch(
-        `/dashboard/coach/client/${clientId}/training/generate/stream`,
-        {
-          method: "POST",
-          body: formData,
-          credentials: "same-origin",
-          headers: { Accept: "application/x-ndjson" },
-        }
-      )
-
-      if (!response.ok || !response.body) {
-        let message = "Failed to start program generation."
-        try {
-          const payload = (await response.json()) as { message?: string }
-          if (payload.message) message = payload.message
-        } catch {
-          // keep default message
-        }
-        setGenerateError(message)
-        setIsGenerating(false)
-        return
-      }
-
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ""
-      let completedProgramId: string | null = null
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split("\n")
-        buffer = lines.pop() ?? ""
-
-        for (const line of lines) {
-          const trimmed = line.trim()
-          if (!trimmed) continue
-
-          let event: unknown
-          try {
-            event = JSON.parse(trimmed)
-          } catch {
-            continue
-          }
-
-          if (
-            typeof event !== "object" ||
-            event === null ||
-            !("type" in event)
-          ) {
-            continue
-          }
-
-          const typed = event as {
-            type: string
-            id?: string
-            parentId?: string
-            title?: string
-            status?: GenerateProgressStep["status"]
-            description?: string
-            detail?: string
-            programId?: string
-            message?: string
-          }
-
-          if (typed.type === "step" && typed.id && typed.title && typed.status) {
-            const nextStep: GenerateProgressStep = {
-              type: "step",
-              id: typed.id,
-              parentId: typed.parentId,
-              title: typed.title,
-              status: typed.status,
-              description: typed.description,
-              detail: typed.detail,
-            }
-            setProgressSteps((current) => {
-              const index = current.findIndex((step) => step.id === nextStep.id)
-              if (index === -1) return [...current, nextStep]
-              const copy = [...current]
-              copy[index] = nextStep
-              return copy
-            })
-          } else if (typed.type === "done" && typed.programId) {
-            completedProgramId = typed.programId
-          } else if (typed.type === "error") {
-            streamError =
-              typed.message ?? "Failed to generate the program draft."
-            setGenerateError(streamError)
-          }
-        }
-      }
-
-      if (completedProgramId) {
-        await navigate(
-          `/dashboard/coach/client/${clientId}/training/generate?draft=${completedProgramId}`
-        )
-        return
-      }
-
-      setGenerateError(
-        streamError ?? "Generation finished without a draft program."
-      )
-    } catch (error) {
-      setGenerateError(
-        error instanceof Error
-          ? error.message
-          : "Failed to generate the program draft."
-      )
-    } finally {
-      setIsGenerating(false)
-    }
-  }
 
   if (draft && draftProgramId) {
     return (
@@ -345,51 +212,6 @@ export function ProgramGenerateWizard({
     )
   }
 
-  if (isGenerating || progressSteps.length > 0) {
-    return (
-      <div className="space-y-6">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight">
-            Generating program
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Building the blueprint and choosing exercises for {clientName}.
-          </p>
-        </div>
-
-        <ProgramGenerateProgressTrace
-          steps={
-            progressSteps.length > 0
-              ? progressSteps
-              : [
-                  {
-                    type: "step",
-                    id: "starting",
-                    title: "Starting generation",
-                    status: "running",
-                  },
-                ]
-          }
-          errorMessage={generateError}
-        />
-
-        {generateError && !isGenerating ? (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              onClick={() => {
-                setProgressSteps([])
-                setGenerateError(null)
-              }}
-            >
-              Back to questionnaire
-            </Button>
-          </div>
-        ) : null}
-      </div>
-    )
-  }
-
   return (
     <div className="space-y-6">
       <div>
@@ -406,11 +228,7 @@ export function ProgramGenerateWizard({
         <p className="text-sm text-destructive">{formError}</p>
       ) : null}
 
-      <Form
-        method="post"
-        className="space-y-6"
-        onSubmit={handleGenerateSubmit}
-      >
+      <Form method="post" className="space-y-6">
         <input type="hidden" name="intent" value="generate-program" />
         {priorProgramId ? (
           <input type="hidden" name="priorProgramId" value={priorProgramId} />
@@ -824,8 +642,8 @@ export function ProgramGenerateWizard({
         ) : null}
 
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={isSubmitting || isGenerating}>
-            {isGenerating ? "Generating…" : "Generate draft"}
+          <Button type="submit" disabled={isSubmitting}>
+            {isSubmitting ? "Generating…" : "Generate draft"}
           </Button>
           <Button type="button" variant="ghost" asChild>
             <Link to={`/dashboard/coach/client/${clientId}/training`}>
