@@ -7,6 +7,7 @@ import {
   HouseIcon,
   PersonSimpleRunIcon,
   PersonSimpleTaiChiIcon,
+  TrendUpIcon,
   UsersIcon,
   type Icon,
 } from "@phosphor-icons/react"
@@ -40,6 +41,12 @@ const coachNavItems: DashboardNavItem[] = [
     to: "/dashboard/exercises",
     icon: BarbellIcon,
     isActive: (pathname) => pathname.startsWith("/dashboard/exercises"),
+  },
+  {
+    title: "Progressions",
+    to: "/dashboard/progressions",
+    icon: TrendUpIcon,
+    isActive: (pathname) => pathname.startsWith("/dashboard/progressions"),
   },
   {
     title: "Workouts",
