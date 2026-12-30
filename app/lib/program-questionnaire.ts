@@ -207,6 +207,9 @@ export const programQuestionnaireSchema = z.object({
   preferredWeekdays: z.array(z.coerce.number().int().min(0).max(6)).max(7),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   priorProgramId: z.string().uuid().optional().nullable(),
+  preferredTrackIds: z.array(z.string().uuid()).optional(),
+  trackLevels: z.record(z.string().uuid(), z.coerce.number().int()).optional(),
+  progressTrackIds: z.array(z.string().uuid()).optional(),
 })
 
 export type ProgramQuestionnaire = z.infer<typeof programQuestionnaireSchema>
@@ -242,6 +245,23 @@ export function startingRpeForBand(
 
 export function parseProgramQuestionnaire(formData: FormData) {
   const weekdaysRaw = formData.getAll("preferredWeekdays").map(String)
+  const preferredTrackIdsRaw = formData
+    .getAll("preferredTrackIds")
+    .map((v) => v.toString().trim())
+    .filter(Boolean)
+  const progressTrackIdsRaw = formData
+    .getAll("progressTrackIds")
+    .map((v) => v.toString().trim())
+    .filter(Boolean)
+  const trackLevels: Record<string, number> = {}
+  for (const [key, value] of formData.entries()) {
+    if (!key.startsWith("trackLevel:")) continue
+    const trackId = key.slice("trackLevel:".length)
+    const level = Number(value.toString())
+    if (trackId && Number.isFinite(level)) {
+      trackLevels[trackId] = level
+    }
+  }
   const priorProgramId = formData.get("priorProgramId")?.toString()
 
   return programQuestionnaireSchema.safeParse({
@@ -262,6 +282,10 @@ export function parseProgramQuestionnaire(formData: FormData) {
         ),
     startDate: formData.get("startDate")?.toString() ?? "",
     priorProgramId: priorProgramId || null,
+    preferredTrackIds: [...new Set(preferredTrackIdsRaw)],
+    progressTrackIds: [...new Set(progressTrackIdsRaw)],
+    trackLevels:
+      Object.keys(trackLevels).length > 0 ? trackLevels : undefined,
   })
 }
 

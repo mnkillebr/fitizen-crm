@@ -1,5 +1,3 @@
-import { z } from "zod"
-
 import {
   buildProgramBlueprint,
   scheduleCardioDates,
@@ -21,14 +19,42 @@ import {
 } from "~/lib/program-questionnaire"
 import type { WorkoutBuilderPayload } from "~/lib/workout-builder"
 import type { ExerciseSelect } from "../../models/exercise.server"
+import type { ProgressionTrackWithEntries } from "../../models/progression-track.server"
 import {
   createDraftTrainingProgram,
-  getPriorProgramExerciseIds,
   getPriorProgramPeakRpe,
   type ProgramDraftPayload,
   type ProgramDraftSession,
 } from "../../models/training-program.server"
-import type { ExercisePlaneOfMotionValue } from "../../db/schema"
+import {
+  applyPreferredTrackOverrides,
+  pickRungForLevel,
+} from "~/lib/program-track-selection"
+import type {
+  ExercisePlaneOfMotionValue,
+  TrainingExperienceBandValue,
+} from "../../db/schema"
+
+const EXPERIENCE_BAND_RANK: Record<TrainingExperienceBandValue, number> = {
+  beginner: 0,
+  returning: 1,
+  intermediate: 2,
+  advanced: 3,
+}
+
+const BEGINNER_TEMPO = "3-1-1"
+const BEGINNER_QUALITY_CUE = "Stop 2-3 reps before form breaks."
+
+function isBeginnerBand(band: TrainingExperienceBandValue): boolean {
+  return band === "beginner"
+}
+
+function targetLevelForTrack(
+  trackId: string,
+  questionnaire: ProgramQuestionnaire
+): number {
+  return questionnaire.trackLevels?.[trackId] ?? 0
+}
 
 type Candidate = {
   id: string
@@ -41,10 +67,6 @@ type Candidate = {
   isBaseline: boolean
   score: number
 }
-
-const slotPickSchema = z.object({
-  exerciseIds: z.array(z.string().uuid()).min(1),
-})
 
 function formatDateInput(date: Date): string {
   const y = date.getFullYear()
@@ -86,10 +108,6 @@ function scoreExercise(
     if (exercise.tags?.includes(tag)) score += 8
   }
 
-  if (exercise.isBaseline && questionnaire.experienceBand === "returning") {
-    score += 5
-  }
-
   if (slot.excludeExerciseIds.includes(exercise.id)) {
     score -= 1000
   }
@@ -102,22 +120,118 @@ export function buildCandidatePool(
   slot: BlueprintSlot,
   planeBias: PlaneBias,
   questionnaire: ProgramQuestionnaire,
-  limit = 25
+  limit = 25,
+  tracks: ProgressionTrackWithEntries[] = []
 ): Candidate[] {
-  const scored = exercises
-    .map((exercise) => ({
-      id: exercise.id,
-      name: exercise.name,
-      planeOfMotion: exercise.planeOfMotion,
-      movementRole: exercise.movementRole,
-      movementPattern: exercise.movementPattern,
-      muscleGroup: exercise.muscleGroup,
-      tags: exercise.tags ?? [],
-      isBaseline: exercise.isBaseline,
-      score: scoreExercise(exercise, slot, planeBias, questionnaire),
-    }))
-    .filter((c) => c.score > 0)
-    .sort((a, b) => b.score - a.score)
+  const exerciseById = new Map(exercises.map((e) => [e.id, e]))
+  const preferredTrackIds = new Set(questionnaire.preferredTrackIds ?? [])
+  const clientBandRank = EXPERIENCE_BAND_RANK[questionnaire.experienceBand]
+  const pinnedTrack = slot.preferredTrackId
+    ? tracks.find((track) => track.id === slot.preferredTrackId)
+    : undefined
+
+  const bestByExerciseId = new Map<string, Candidate>()
+
+  const considerTrack = (
+    track: ProgressionTrackWithEntries,
+    pinBoost: number
+  ) => {
+    if (!slot.patterns.includes(track.movementPattern) && pinBoost === 0) {
+      return
+    }
+    const isPreferred = preferredTrackIds.has(track.id)
+    const trackBandRank = EXPERIENCE_BAND_RANK[track.minExperienceBand]
+    if (!isPreferred && pinBoost === 0 && trackBandRank > clientBandRank) {
+      return
+    }
+
+    const targetLevel = targetLevelForTrack(track.id, questionnaire)
+    const rung = pickRungForLevel(track.entries, targetLevel)
+    if (!rung) return
+
+    const exercise = exerciseById.get(rung.exerciseId)
+    if (!exercise) return
+
+    const scoringSlot =
+      pinBoost > 0
+        ? { ...slot, patterns: [track.movementPattern] }
+        : slot
+    const baseScore = scoreExercise(exercise, scoringSlot, planeBias, questionnaire)
+    if (baseScore <= 0 && pinBoost === 0) return
+
+    const nearbyBonus = Math.max(0, 20 - Math.abs(rung.level - targetLevel))
+    const score =
+      Math.max(baseScore, 1) + 50 + nearbyBonus + pinBoost + (isPreferred ? 40 : 0)
+    const existing = bestByExerciseId.get(exercise.id)
+    if (!existing || score > existing.score) {
+      bestByExerciseId.set(exercise.id, {
+        id: exercise.id,
+        name: exercise.name,
+        planeOfMotion: exercise.planeOfMotion,
+        movementRole: exercise.movementRole,
+        movementPattern: exercise.movementPattern,
+        muscleGroup: exercise.muscleGroup,
+        tags: exercise.tags ?? [],
+        isBaseline: exercise.isBaseline,
+        score,
+      })
+    }
+  }
+
+  if (pinnedTrack) {
+    considerTrack(pinnedTrack, 400)
+    const nearby = [...pinnedTrack.entries].sort(
+      (a, b) =>
+        Math.abs(a.level - targetLevelForTrack(pinnedTrack.id, questionnaire)) -
+        Math.abs(b.level - targetLevelForTrack(pinnedTrack.id, questionnaire))
+    )
+    for (const entry of nearby) {
+      const exercise = exerciseById.get(entry.exerciseId)
+      if (!exercise || bestByExerciseId.has(exercise.id)) continue
+      bestByExerciseId.set(exercise.id, {
+        id: exercise.id,
+        name: exercise.name,
+        planeOfMotion: exercise.planeOfMotion,
+        movementRole: exercise.movementRole,
+        movementPattern: exercise.movementPattern,
+        muscleGroup: exercise.muscleGroup,
+        tags: exercise.tags ?? [],
+        isBaseline: exercise.isBaseline,
+        score:
+          300 -
+          Math.abs(
+            entry.level - targetLevelForTrack(pinnedTrack.id, questionnaire)
+          ),
+      })
+    }
+  }
+
+  for (const track of tracks) {
+    if (pinnedTrack && track.id === pinnedTrack.id) continue
+    considerTrack(track, 0)
+  }
+
+  // Fallback: supplement from un-tracked catalog exercises when track rungs don't fill the slot
+  if (bestByExerciseId.size < slot.slotCount) {
+    for (const exercise of exercises) {
+      if (bestByExerciseId.has(exercise.id)) continue
+      const score = scoreExercise(exercise, slot, planeBias, questionnaire)
+      if (score <= 0) continue
+      bestByExerciseId.set(exercise.id, {
+        id: exercise.id,
+        name: exercise.name,
+        planeOfMotion: exercise.planeOfMotion,
+        movementRole: exercise.movementRole,
+        movementPattern: exercise.movementPattern,
+        muscleGroup: exercise.muscleGroup,
+        tags: exercise.tags ?? [],
+        isBaseline: exercise.isBaseline,
+        score,
+      })
+    }
+  }
+
+  const scored = [...bestByExerciseId.values()].sort((a, b) => b.score - a.score)
 
   // If exclusion wiped the pool, relax exclusion but keep role/pattern filter
   if (scored.length === 0 && slot.excludeExerciseIds.length) {
@@ -127,7 +241,8 @@ export function buildCandidatePool(
       relaxedSlot,
       planeBias,
       questionnaire,
-      limit
+      limit,
+      tracks
     )
   }
 
@@ -159,88 +274,6 @@ function pickDeterministic(
   return picks
 }
 
-/** Groq model used for constrained exercise ID selection. */
-const GROQ_SELECTION_MODEL = "openai/gpt-oss-120b"
-
-type PickResult = {
-  exerciseIds: string[]
-  method: "llm" | "deterministic"
-}
-
-async function pickWithOptionalLlm(
-  candidates: Candidate[],
-  count: number,
-  usedIds: Set<string>,
-  context: { sessionTitle: string; role: string; planeBias: PlaneBias }
-): Promise<PickResult> {
-  const available = candidates.filter((c) => !usedIds.has(c.id))
-  const pool = available.length ? available : candidates
-
-  const apiKey = process.env.GROQ_API_KEY?.trim()
-  if (!apiKey || pool.length === 0) {
-    return {
-      exerciseIds: pickDeterministic(pool, count, usedIds),
-      method: "deterministic",
-    }
-  }
-
-  try {
-    const { generateText, Output } = await import("ai")
-    const { groq } = await import("@ai-sdk/groq")
-
-    const result = await generateText({
-      model: groq(GROQ_SELECTION_MODEL),
-      output: Output.object({ schema: slotPickSchema }),
-      prompt: `You are a strength coach selecting exercises for a session.
-Session: ${context.sessionTitle}
-Block role: ${context.role}
-Plane bias: ${context.planeBias} (linear = favor sagittal; multi = favor frontal/transverse)
-Pick exactly ${count} exercise IDs from this candidate list. Prefer variety and match the plane bias.
-Return only IDs from the list.
-
-Candidates:
-${pool
-  .slice(0, 25)
-  .map(
-    (c) =>
-      `- ${c.id} | ${c.name} | plane=${c.planeOfMotion} | pattern=${c.movementPattern} | tags=${c.tags.join(",")}`
-  )
-  .join("\n")}`,
-    })
-
-    const allowed = new Set(pool.map((c) => c.id))
-    const chosen = (result.output?.exerciseIds ?? []).filter((id) =>
-      allowed.has(id)
-    )
-    for (const id of chosen) usedIds.add(id)
-
-    if (chosen.length >= count) {
-      return {
-        exerciseIds: chosen.slice(0, count),
-        method: "llm",
-      }
-    }
-
-    const filled = [
-      ...chosen,
-      ...pickDeterministic(
-        pool.filter((c) => !chosen.includes(c.id)),
-        count - chosen.length,
-        usedIds
-      ),
-    ]
-    return {
-      exerciseIds: filled.slice(0, count),
-      method: chosen.length > 0 ? "llm" : "deterministic",
-    }
-  } catch {
-    return {
-      exerciseIds: pickDeterministic(pool, count, usedIds),
-      method: "deterministic",
-    }
-  }
-}
-
 type SlotPick = {
   slot: BlueprintSlot
   exerciseIds: string[]
@@ -249,7 +282,8 @@ type SlotPick = {
 function buildStrengthPayload(
   session: BlueprintSession,
   picks: SlotPick[],
-  targetRpe: number
+  targetRpe: number,
+  beginner: boolean
 ): WorkoutBuilderPayload {
   const blocks: WorkoutBuilderPayload["blocks"] = []
   let orderIndex = 0
@@ -268,7 +302,9 @@ function buildStrengthPayload(
         orderIndex: i,
         prescriptionMode: "time" as const,
         targetDurationSeconds: 45,
-        targetRpe: Math.max(4, targetRpe - 2),
+        ...(beginner
+          ? { cues: BEGINNER_QUALITY_CUE }
+          : { targetRpe: Math.max(4, targetRpe - 2) }),
         restAfterSeconds: 15,
       })),
     })
@@ -288,7 +324,9 @@ function buildStrengthPayload(
         orderIndex: i,
         prescriptionMode: "reps" as const,
         targetReps: 5,
-        targetRpe: Math.max(5, targetRpe - 1),
+        ...(beginner
+          ? { tempo: BEGINNER_TEMPO, cues: BEGINNER_QUALITY_CUE }
+          : { targetRpe: Math.max(5, targetRpe - 1) }),
         restAfterSeconds: 30,
       })),
     })
@@ -325,7 +363,13 @@ function buildStrengthPayload(
           ...(isStretch
             ? { targetDurationSeconds: 30 }
             : { targetReps: 8 }),
-          targetRpe: isStretch ? Math.max(3, targetRpe - 3) : targetRpe,
+          ...(beginner
+            ? isStretch
+              ? { cues: BEGINNER_QUALITY_CUE }
+              : { tempo: BEGINNER_TEMPO, cues: BEGINNER_QUALITY_CUE }
+            : {
+                targetRpe: isStretch ? Math.max(3, targetRpe - 3) : targetRpe,
+              }),
           restAfterSeconds: isStretch ? 0 : 45,
         }
       })
@@ -356,7 +400,9 @@ function buildStrengthPayload(
         orderIndex: i,
         prescriptionMode: "reps" as const,
         targetReps: 8,
-        targetRpe,
+        ...(beginner
+          ? { tempo: BEGINNER_TEMPO, cues: BEGINNER_QUALITY_CUE }
+          : { targetRpe }),
         restAfterSeconds: 45,
       })),
     })
@@ -365,7 +411,9 @@ function buildStrengthPayload(
   return {
     title: session.title,
     style: "strength_circuit",
-    notes: `${session.theme} · ${session.planeBias} plane focus · ~${session.sessionMinutes} min`,
+    notes: beginner
+      ? `${session.theme} · ${session.planeBias} plane focus · ~${session.sessionMinutes} min · ${BEGINNER_QUALITY_CUE}`
+      : `${session.theme} · ${session.planeBias} plane focus · ~${session.sessionMinutes} min`,
     blocks,
   }
 }
@@ -373,7 +421,8 @@ function buildStrengthPayload(
 function buildCardioPayload(
   title: string,
   minutes: number,
-  cardioExerciseId: string | null
+  cardioExerciseId: string | null,
+  beginner: boolean
 ): WorkoutBuilderPayload {
   const exercises = cardioExerciseId
     ? [
@@ -382,7 +431,9 @@ function buildCardioPayload(
           orderIndex: 0,
           prescriptionMode: "time" as const,
           targetDurationSeconds: minutes * 60,
-          targetRpe: 5,
+          ...(beginner
+            ? { cues: "Conversational pace; form stays easy to control." }
+            : { targetRpe: 5 }),
         },
       ]
     : []
@@ -409,9 +460,10 @@ export async function generateProgramDraft(input: {
   memberId: string
   questionnaire: ProgramQuestionnaire
   exercises: ExerciseSelect[]
+  tracks?: ProgressionTrackWithEntries[]
   onProgress?: GenerateProgressHandler
 }): Promise<{ programId: string; draft: ProgramDraftPayload }> {
-  const { questionnaire, exercises, onProgress } = input
+  const { questionnaire, exercises, tracks = [], onProgress } = input
   const emit = async (
     event: Parameters<NonNullable<GenerateProgressHandler>>[0]
   ) => {
@@ -429,16 +481,15 @@ export async function generateProgramDraft(input: {
     status: "running",
   })
 
-  let excludeExerciseIds: string[] = []
+  const excludeExerciseIds: string[] = []
   let startingRpeOverride: number | undefined
+  const beginner = isBeginnerBand(questionnaire.experienceBand)
 
   if (
     questionnaire.generationMode === "continue" &&
-    questionnaire.priorProgramId
+    questionnaire.priorProgramId &&
+    !beginner
   ) {
-    excludeExerciseIds = await getPriorProgramExerciseIds(
-      questionnaire.priorProgramId
-    )
     const peak = await getPriorProgramPeakRpe(questionnaire.priorProgramId)
     if (peak != null) {
       startingRpeOverride = Math.max(6, peak - 1)
@@ -451,8 +502,8 @@ export async function generateProgramDraft(input: {
     title: "Prepared program preferences",
     status: "done",
     description:
-      excludeExerciseIds.length > 0
-        ? `${excludeExerciseIds.length} prior exercises excluded`
+      questionnaire.generationMode === "continue"
+        ? "Continuing from current track rungs"
         : undefined,
   })
 
@@ -463,11 +514,17 @@ export async function generateProgramDraft(input: {
     status: "running",
   })
 
+  const preferredTracks = tracks.filter((track) =>
+    (questionnaire.preferredTrackIds ?? []).includes(track.id)
+  )
   const blueprint = buildProgramBlueprint({
     questionnaire,
     excludeExerciseIds,
     startingRpeOverride,
   })
+  for (const session of blueprint.sessions) {
+    session.slots = applyPreferredTrackOverrides(session.slots, preferredTracks)
+  }
 
   await emit({
     type: "step",
@@ -533,27 +590,15 @@ export async function generateProgramDraft(input: {
           exercises,
           slot,
           session.planeBias,
-          questionnaire
+          questionnaire,
+          25,
+          tracks
         )
 
-        await emit({
-          type: "step",
-          id: slotId,
-          parentId: sessionId,
-          title: `Selecting ${slotLabel}`,
-          status: "running",
-          description: `${pool.length} candidates`,
-        })
-
-        const { exerciseIds, method } = await pickWithOptionalLlm(
+        const exerciseIds = pickDeterministic(
           pool,
           slot.slotCount,
-          usedInSession,
-          {
-            sessionTitle: session.title,
-            role: slotLabel,
-            planeBias: session.planeBias,
-          }
+          usedInSession
         )
 
         const names = exerciseIds
@@ -564,12 +609,9 @@ export async function generateProgramDraft(input: {
           type: "step",
           id: slotId,
           parentId: sessionId,
-          title:
-            method === "llm"
-              ? `Chose ${slotLabel} with LLM`
-              : `Chose ${slotLabel} from catalog`,
+          title: `Chose ${slotLabel}`,
           status: "done",
-          description: method === "llm" ? "LLM" : "catalog",
+          description: "progression",
           detail: names,
         })
 
@@ -605,7 +647,12 @@ export async function generateProgramDraft(input: {
       theme: session.theme,
       planeBias: session.planeBias,
       kind: "strength",
-      payload: buildStrengthPayload(session, slotPicks, session.targetRpe),
+      payload: buildStrengthPayload(
+        session,
+        slotPicks,
+        session.targetRpe,
+        beginner
+      ),
     })
 
     await emit({
@@ -650,7 +697,8 @@ export async function generateProgramDraft(input: {
       payload: buildCardioPayload(
         cardio.title,
         cardio.targetMinutes,
-        cardioExerciseId
+        cardioExerciseId,
+        beginner
       ),
     })
   }

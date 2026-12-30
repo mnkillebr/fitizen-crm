@@ -42,6 +42,8 @@ import {
 } from "~/lib/program-questionnaire"
 import type { ProgramDraftPayload } from "../../../models/training-program.server"
 import type { MemberTrainingPrefsSelect } from "../../../models/training-program.server"
+import type { ProgressionTrackWithEntries } from "../../../models/progression-track.server"
+import { exerciseMovementPatternLabels } from "~/lib/exercise-form"
 
 type ProgramGenerateWizardProps = {
   clientId: string
@@ -54,6 +56,9 @@ type ProgramGenerateWizardProps = {
   formError?: string | null
   defaultMode?: "fresh" | "continue"
   exerciseNames?: Record<string, string>
+  progressionTracks?: ProgressionTrackWithEntries[]
+  memberTrackLevels?: Record<string, number>
+  priorTrackIds?: string[]
 }
 
 function todayIso() {
@@ -75,6 +80,9 @@ export function ProgramGenerateWizard({
   formError,
   defaultMode = "fresh",
   exerciseNames = {},
+  progressionTracks = [],
+  memberTrackLevels = {},
+  priorTrackIds = [],
 }: ProgramGenerateWizardProps) {
   const navigation = useNavigation()
   const navigate = useNavigate()
@@ -95,6 +103,13 @@ export function ProgramGenerateWizard({
   const [isGenerating, setIsGenerating] = useState(false)
   const [progressSteps, setProgressSteps] = useState<GenerateProgressStep[]>([])
   const [generateError, setGenerateError] = useState<string | null>(null)
+  const [trackLevels, setTrackLevels] = useState<Record<string, number>>(() => {
+    const initial: Record<string, number> = {}
+    for (const track of progressionTracks) {
+      initial[track.id] = memberTrackLevels[track.id] ?? 0
+    }
+    return initial
+  })
 
   const splitOptions = useMemo(
     () => splitsForFrequency(frequency),
@@ -286,7 +301,9 @@ export function ProgramGenerateWizard({
                           {ex.targetDurationSeconds != null
                             ? ` · ${ex.targetDurationSeconds}s`
                             : null}
+                          {ex.tempo ? ` · ${ex.tempo}` : null}
                           {ex.targetRpe != null ? ` · RPE ${ex.targetRpe}` : null}
+                          {ex.cues ? ` · ${ex.cues}` : null}
                         </li>
                       ))}
                       {block.exercises.length === 0 && block.blockType === "segment" ? (
@@ -337,7 +354,6 @@ export function ProgramGenerateWizard({
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Building the blueprint and choosing exercises for {clientName}.
-            This can take a minute when the LLM is selecting slots.
           </p>
         </div>
 
@@ -441,7 +457,7 @@ export function ProgramGenerateWizard({
                 </span>
                 <span className="text-xs text-muted-foreground">
                   {canContinue
-                    ? "Keep split/themes, force exercise variation from the prior block."
+                    ? "Keep split and themes. Choose which tracks progress to the next rung."
                     : "Available after a prior program exists."}
                 </span>
               </span>
@@ -665,6 +681,147 @@ export function ProgramGenerateWizard({
             </div>
           </CardContent>
         </Card>
+
+        {progressionTracks.length > 0 ? (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">
+                Preferred progression tracks (optional)
+              </CardTitle>
+              <CardDescription>
+                Selected ladders reallocate volume in their movement family.
+                One press slot stays complementary when a session has three or
+                more presses. Unselected slots still fill by pattern and the
+                client&apos;s current rung.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="grid max-h-60 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                {progressionTracks.map((track) => (
+                  <label
+                    key={track.id}
+                    className="flex cursor-pointer items-start gap-2 rounded-md border border-border/70 px-3 py-2 text-sm hover:bg-muted/40"
+                  >
+                    <input
+                      type="checkbox"
+                      name="preferredTrackIds"
+                      value={track.id}
+                      className="mt-0.5 size-4 rounded border-input accent-primary"
+                    />
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium">
+                        {track.name}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {exerciseMovementPatternLabels[track.movementPattern]}
+                        {!track.isSystem ? " · Custom" : ""}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {generationMode === "continue" && priorTrackIds.length > 0 ? (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Progress tracks</CardTitle>
+              <CardDescription>
+                Check a track to move the client up one rung for this block.
+                Unchecked tracks stay on their current rung.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-2 sm:grid-cols-2">
+              {progressionTracks
+                .filter((track) => priorTrackIds.includes(track.id))
+                .map((track) => {
+                  const current = trackLevels[track.id] ?? 0
+                  const currentEntry =
+                    track.entries.find((entry) => entry.level === current) ??
+                    track.entries.find((entry) => entry.level === 0)
+                  return (
+                    <label
+                      key={track.id}
+                      className="flex cursor-pointer items-start gap-2 rounded-md border border-border/70 px-3 py-2 text-sm hover:bg-muted/40"
+                    >
+                      <input
+                        type="checkbox"
+                        name="progressTrackIds"
+                        value={track.id}
+                        className="mt-0.5 size-4 rounded border-input accent-primary"
+                        onChange={(event) => {
+                          const higher = track.entries
+                            .map((entry) => entry.level)
+                            .filter((level) => level > current)
+                            .sort((a, b) => a - b)
+                          if (event.target.checked && higher[0] != null) {
+                            setTrackLevels((prev) => ({
+                              ...prev,
+                              [track.id]: higher[0],
+                            }))
+                          } else if (!event.target.checked) {
+                            setTrackLevels((prev) => ({
+                              ...prev,
+                              [track.id]: memberTrackLevels[track.id] ?? 0,
+                            }))
+                          }
+                        }}
+                      />
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium">
+                          {track.name}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          Current: {currentEntry?.exerciseName ?? `level ${current}`}
+                        </span>
+                      </span>
+                    </label>
+                  )
+                })}
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {progressionTracks.length > 0 ? (
+          <details className="rounded-lg border border-border/70 p-4">
+            <summary className="cursor-pointer text-sm font-medium">
+              Advanced: set current rung for each track
+            </summary>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Unmodified tracks stay at baseline unless a saved level already
+              exists for this client.
+            </p>
+            <div className="mt-4 grid max-h-72 gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
+              {progressionTracks.map((track) => (
+                <label key={track.id} className="space-y-1 text-sm">
+                  <span className="block truncate font-medium">{track.name}</span>
+                  <select
+                    name={`trackLevel:${track.id}`}
+                    value={String(trackLevels[track.id] ?? 0)}
+                    onChange={(event) => {
+                      const next = Number(event.target.value)
+                      setTrackLevels((prev) => ({
+                        ...prev,
+                        [track.id]: Number.isFinite(next) ? next : 0,
+                      }))
+                    }}
+                    className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
+                  >
+                    {track.entries.map((entry) => (
+                      <option key={entry.id} value={entry.level}>
+                        {entry.level === 0
+                          ? `Baseline · ${entry.exerciseName}`
+                          : `${entry.level > 0 ? "+" : ""}${entry.level} · ${entry.exerciseName}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+          </details>
+        ) : null}
 
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={isSubmitting || isGenerating}>

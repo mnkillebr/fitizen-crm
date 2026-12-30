@@ -34,6 +34,8 @@ export type BlueprintSlot = {
   isStretch?: boolean
   tags?: StrengthSlotTag[]
   label?: string
+  /** When set, this slot is pinned to a coach-selected progression track. */
+  preferredTrackId?: string
 }
 
 export type BlueprintSession = {
