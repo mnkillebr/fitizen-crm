@@ -1,4 +1,4 @@
-import { boolean, integer, jsonb, pgEnum, pgTable, real, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgEnum, pgTable, real, text, timestamp, unique, uuid, varchar } from "drizzle-orm/pg-core";
 import { relations } from 'drizzle-orm';
 
 export const Role = pgEnum('Role', ['coach', 'member'])
@@ -287,6 +287,76 @@ export const Exercise = pgTable('Exercise', {
   createdAt: timestamp('createdAt', { precision: 3 }).notNull().defaultNow(),
   updatedAt: timestamp('updatedAt', { precision: 3 }).notNull(),
 })
+
+/**
+ * A difficulty ladder of related exercises within a movement pattern
+ * (e.g. push up variations vs dumbbell bench variations in `horizontal_press`).
+ */
+export const ProgressionTrack = pgTable('ProgressionTrack', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** Stable identifier used by the seed script to upsert system tracks. */
+  slug: text('slug').notNull().unique(),
+  name: text('name').notNull(),
+  movementPattern: ExerciseMovementPattern('movementPattern').notNull(),
+  /** Minimum client experience band eligible for auto-selection in program generation. */
+  minExperienceBand: TrainingExperienceBand('minExperienceBand').notNull().default('beginner'),
+  description: text('description'),
+  /** Shared library tracks visible to every coach; coach tracks are scoped by `createdById`. */
+  isSystem: boolean('isSystem').notNull().default(false),
+  createdById: uuid('createdById')
+    .references(() => User.id, { onDelete: 'set null', onUpdate: 'cascade' }),
+  createdAt: timestamp('createdAt', { precision: 3 }).notNull().defaultNow(),
+  updatedAt: timestamp('updatedAt', { precision: 3 }).notNull(),
+})
+
+/**
+ * Places an exercise on a progression track. An exercise may sit on many tracks.
+ * `level` 0 = baseline; negative = regression, positive = progression (steps of 10).
+ */
+export const ProgressionTrackExercise = pgTable(
+  'ProgressionTrackExercise',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    trackId: uuid('trackId')
+      .notNull()
+      .references(() => ProgressionTrack.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+    exerciseId: uuid('exerciseId')
+      .notNull()
+      .references(() => Exercise.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+    level: integer('level').notNull(),
+  },
+  (t) => [
+    unique().on(t.trackId, t.exerciseId),
+    unique().on(t.trackId, t.level),
+    index('ProgressionTrackExercise_exerciseId_idx').on(t.exerciseId),
+  ]
+)
+
+/**
+ * A member's current rung on a progression track.
+ * Missing rows mean level 0 (baseline).
+ */
+export const MemberTrackLevel = pgTable(
+  'MemberTrackLevel',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    memberId: uuid('memberId')
+      .notNull()
+      .references(() => User.id, { onDelete: 'cascade', onUpdate: 'cascade' }),
+    trackId: uuid('trackId')
+      .notNull()
+      .references(() => ProgressionTrack.id, {
+        onDelete: 'cascade',
+        onUpdate: 'cascade',
+      }),
+    currentLevel: integer('currentLevel').notNull().default(0),
+    updatedAt: timestamp('updatedAt', { precision: 3 }).notNull(),
+  },
+  (t) => [
+    unique().on(t.memberId, t.trackId),
+    index('MemberTrackLevel_memberId_idx').on(t.memberId),
+  ]
+)
 
 /**
  * Prescribed workout assigned to a member by a coach.
@@ -760,6 +830,9 @@ export const UserRelations = relations(User, ({ one, many }) => ({
   }),
   invitesCreated: many(Invite, { relationName: 'invitesCreated' }),
   exercisesCreated: many(Exercise, { relationName: 'exercisesCreated' }),
+  progressionTracksCreated: many(ProgressionTrack, {
+    relationName: 'progressionTracksCreated',
+  }),
   coachedWorkouts: many(Workout, { relationName: 'workoutCoach' }),
   assignedWorkouts: many(Workout, { relationName: 'workoutMember' }),
   workoutTemplates: many(WorkoutTemplate, { relationName: 'workoutTemplateCoach' }),
@@ -779,6 +852,7 @@ export const UserRelations = relations(User, ({ one, many }) => ({
     fields: [User.id],
     references: [MemberTrainingPrefs.memberId],
   }),
+  trackLevels: many(MemberTrackLevel),
   coachedTrainingPrograms: many(TrainingProgram, {
     relationName: 'trainingProgramCoach',
   }),
@@ -917,7 +991,46 @@ export const ExerciseRelations = relations(Exercise, ({ one, many }) => ({
   blockPrescriptions: many(WorkoutBlockExercise),
   templateBlockPrescriptions: many(WorkoutTemplateBlockExercise),
   logEntries: many(WorkoutLogEntry),
+  progressionEntries: many(ProgressionTrackExercise),
 }));
+
+export const ProgressionTrackRelations = relations(ProgressionTrack, ({ one, many }) => ({
+  createdBy: one(User, {
+    fields: [ProgressionTrack.createdById],
+    references: [User.id],
+    relationName: 'progressionTracksCreated',
+  }),
+  entries: many(ProgressionTrackExercise),
+  memberLevels: many(MemberTrackLevel),
+}));
+
+export const ProgressionTrackExerciseRelations = relations(
+  ProgressionTrackExercise,
+  ({ one }) => ({
+    track: one(ProgressionTrack, {
+      fields: [ProgressionTrackExercise.trackId],
+      references: [ProgressionTrack.id],
+    }),
+    exercise: one(Exercise, {
+      fields: [ProgressionTrackExercise.exerciseId],
+      references: [Exercise.id],
+    }),
+  })
+);
+
+export const MemberTrackLevelRelations = relations(
+  MemberTrackLevel,
+  ({ one }) => ({
+    member: one(User, {
+      fields: [MemberTrackLevel.memberId],
+      references: [User.id],
+    }),
+    track: one(ProgressionTrack, {
+      fields: [MemberTrackLevel.trackId],
+      references: [ProgressionTrack.id],
+    }),
+  })
+);
 
 export const WorkoutRelations = relations(Workout, ({ one, many }) => ({
   coach: one(User, {
