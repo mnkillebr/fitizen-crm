@@ -1,11 +1,15 @@
 import "dotenv/config"
 
-import { ilike } from "drizzle-orm"
+import { eq, ilike } from "drizzle-orm"
 
 import db from "../db"
 import {
   Exercise,
+  ProgressionTrack,
+  ProgressionTrackExercise,
   type ExerciseEquipmentValue,
+  type ExerciseMovementPatternValue,
+  type ExerciseMovementRoleValue,
   type ExerciseMuscleGroupValue,
   type ExercisePlaneOfMotionValue,
   type ExerciseSupportValue,
@@ -19,6 +23,120 @@ type SystemExercise = {
   planeOfMotion: ExercisePlaneOfMotionValue
   support: ExerciseSupportValue
   equipment: ExerciseEquipmentValue
+  movementRole?: ExerciseMovementRoleValue
+  movementPattern?: ExerciseMovementPatternValue
+  isBaseline?: boolean
+  tags?: string[]
+}
+
+type DerivedTaxonomy = {
+  movementRole: ExerciseMovementRoleValue
+  movementPattern: ExerciseMovementPatternValue
+  isBaseline: boolean
+  tags: string[]
+}
+
+/** Map CFSC description prefixes into structured taxonomy fields. */
+function deriveTaxonomyFromDescription(
+  description: string,
+  planeOfMotion: ExercisePlaneOfMotionValue
+): DerivedTaxonomy {
+  const isBaseline = /—\s*baseline/i.test(description)
+  const head = description.split("—")[0]?.trim() ?? description
+  const lower = head.toLowerCase()
+  const tags: string[] = []
+
+  if (planeOfMotion === "transverse" || /rotat|side toss|chop|anti-rotation/i.test(lower)) {
+    tags.push("rotational")
+  }
+  if (/hip|hinge|bridge|sldl|swing/i.test(lower)) {
+    tags.push("hip_mobility")
+  }
+  if (/shoulder|press|get up|wall slide|floor slide/i.test(lower)) {
+    tags.push("shoulder_mobility")
+  }
+  if (/core|anti-|plank|carry|chop|toss/i.test(lower) || planeOfMotion === "transverse") {
+    tags.push("core_emphasis")
+  }
+  if (/golf|rotational|side toss|chop|landmine/i.test(lower) || planeOfMotion === "transverse") {
+    tags.push("golf")
+  }
+
+  if (/^power/i.test(head) || /ladder drills/i.test(lower)) {
+    if (/ladder/i.test(lower)) {
+      return { movementRole: "power", movementPattern: "ladder", isBaseline, tags }
+    }
+    return { movementRole: "power", movementPattern: "plyometric", isBaseline, tags }
+  }
+
+  if (/motor control/i.test(lower)) {
+    return { movementRole: "prep", movementPattern: "motor_control", isBaseline, tags }
+  }
+
+  if (/mobility|foam roll/i.test(lower)) {
+    return { movementRole: "prep", movementPattern: "mobility", isBaseline, tags }
+  }
+
+  if (/anti-lateral/i.test(lower)) {
+    return {
+      movementRole: "strength",
+      movementPattern: "anti_lateral_flexion",
+      isBaseline,
+      tags,
+    }
+  }
+  if (/anti-rotation/i.test(lower)) {
+    return { movementRole: "strength", movementPattern: "anti_rotation", isBaseline, tags }
+  }
+  if (/anti-extension/i.test(lower) && /carry/i.test(lower)) {
+    return { movementRole: "strength", movementPattern: "carry", isBaseline, tags }
+  }
+  if (/anti-extension/i.test(lower)) {
+    return { movementRole: "strength", movementPattern: "anti_extension", isBaseline, tags }
+  }
+
+  if (/horizontal press/i.test(lower)) {
+    return { movementRole: "strength", movementPattern: "horizontal_press", isBaseline, tags }
+  }
+  if (/vertical press/i.test(lower)) {
+    return { movementRole: "strength", movementPattern: "vertical_press", isBaseline, tags }
+  }
+  if (/horizontal pull/i.test(lower)) {
+    return { movementRole: "strength", movementPattern: "horizontal_pull", isBaseline, tags }
+  }
+  if (/vertical pull/i.test(lower)) {
+    return { movementRole: "strength", movementPattern: "vertical_pull", isBaseline, tags }
+  }
+  if (/knee dominant/i.test(lower)) {
+    return { movementRole: "strength", movementPattern: "knee_dominant", isBaseline, tags }
+  }
+  if (/hip dominant/i.test(lower)) {
+    return { movementRole: "strength", movementPattern: "hip_dominant", isBaseline, tags }
+  }
+  if (/cardio/i.test(lower)) {
+    return { movementRole: "cardio", movementPattern: "cardio", isBaseline, tags }
+  }
+  if (/arms|curl|tricep|bicep/i.test(lower)) {
+    return { movementRole: "strength", movementPattern: "arms", isBaseline, tags }
+  }
+
+  return { movementRole: "strength", movementPattern: "other", isBaseline, tags }
+}
+
+function withTaxonomy(exercise: SystemExercise): SystemExercise & DerivedTaxonomy {
+  const derived = deriveTaxonomyFromDescription(
+    exercise.description,
+    exercise.planeOfMotion
+  )
+  return {
+    ...exercise,
+    movementRole: exercise.movementRole ?? derived.movementRole,
+    movementPattern: exercise.movementPattern ?? derived.movementPattern,
+    isBaseline:
+      exercise.isBaseline ??
+      (derived.isBaseline || TRACK_BASELINE_NAMES.has(exercise.name)),
+    tags: exercise.tags ?? derived.tags,
+  }
 }
 
 /**
@@ -234,7 +352,501 @@ const SYSTEM_EXERCISES: SystemExercise[] = [
   { name: "Goblet Front Foot Elevated Reverse Lunge", description: "Hip Dominant", muscleGroup: "legs", planeOfMotion: "sagittal", support: "unilateral", equipment: "kettlebell" },
   { name: "1 DB Front Foot Elevated Reverse Lunge", description: "Hip Dominant", muscleGroup: "legs", planeOfMotion: "sagittal", support: "unilateral", equipment: "dumbbell" },
   { name: "2 DB Front Foot Elevated Reverse Lunge", description: "Hip Dominant", muscleGroup: "legs", planeOfMotion: "sagittal", support: "unilateral", equipment: "dumbbell" },
+
+  // Movement prep — mobility / foam rolling (catalog gaps)
+  { name: "Foam Roll Glutes", description: "Mobility", muscleGroup: "legs", planeOfMotion: "sagittal", support: "unilateral", equipment: "foam_roller", movementRole: "prep", movementPattern: "mobility", tags: ["hip_mobility"] },
+  { name: "Foam Roll Hamstrings", description: "Mobility", muscleGroup: "legs", planeOfMotion: "sagittal", support: "unilateral", equipment: "foam_roller", movementRole: "prep", movementPattern: "mobility", tags: ["hip_mobility"] },
+  { name: "Foam Roll Calves", description: "Mobility", muscleGroup: "legs", planeOfMotion: "sagittal", support: "unilateral", equipment: "foam_roller", movementRole: "prep", movementPattern: "mobility", tags: ["ankle_mobility"] },
+  { name: "Foam Roll T-Spine", description: "Mobility — baseline", muscleGroup: "back", planeOfMotion: "sagittal", support: "bilateral", equipment: "foam_roller", movementRole: "prep", movementPattern: "mobility", tags: ["shoulder_mobility", "golf"] },
+  { name: "Foam Roll Lats", description: "Mobility", muscleGroup: "back", planeOfMotion: "sagittal", support: "unilateral", equipment: "foam_roller", movementRole: "prep", movementPattern: "mobility", tags: ["shoulder_mobility"] },
+  { name: "Foam Roll Hip Flexors", description: "Mobility", muscleGroup: "legs", planeOfMotion: "sagittal", support: "unilateral", equipment: "foam_roller", movementRole: "prep", movementPattern: "mobility", tags: ["hip_mobility"] },
+  { name: "Foam Roll Quads", description: "Mobility", muscleGroup: "legs", planeOfMotion: "sagittal", support: "bilateral", equipment: "foam_roller", movementRole: "prep", movementPattern: "mobility", tags: ["hip_mobility"] },
+  { name: "Foam Roll Adductors", description: "Mobility", muscleGroup: "legs", planeOfMotion: "frontal", support: "unilateral", equipment: "foam_roller", movementRole: "prep", movementPattern: "mobility", tags: ["hip_mobility"] },
+
+  // Arms (catalog gaps for arms-day splits)
+  { name: "DB Bicep Curl", description: "Arms — baseline", muscleGroup: "arms", planeOfMotion: "sagittal", support: "bilateral", equipment: "dumbbell", movementRole: "strength", movementPattern: "arms", tags: [] },
+  { name: "DB Hammer Curl", description: "Arms", muscleGroup: "arms", planeOfMotion: "sagittal", support: "bilateral", equipment: "dumbbell", movementRole: "strength", movementPattern: "arms", tags: [] },
+  { name: "Cable Tricep Pushdown", description: "Arms — baseline", muscleGroup: "arms", planeOfMotion: "sagittal", support: "bilateral", equipment: "cable", movementRole: "strength", movementPattern: "arms", tags: [] },
+  { name: "DB Overhead Tricep Extension", description: "Arms", muscleGroup: "arms", planeOfMotion: "sagittal", support: "bilateral", equipment: "dumbbell", movementRole: "strength", movementPattern: "arms", tags: [] },
+  { name: "DB Lateral Raise", description: "Arms / Shoulders", muscleGroup: "shoulders", planeOfMotion: "frontal", support: "bilateral", equipment: "dumbbell", movementRole: "strength", movementPattern: "arms", tags: [] },
+
+  // Cardio modalities
+  { name: "Row Erg", description: "Cardio", muscleGroup: "back", planeOfMotion: "sagittal", support: "bilateral", equipment: "rower", movementRole: "cardio", movementPattern: "cardio", tags: [] },
+  { name: "Ski Erg", description: "Cardio", muscleGroup: "back", planeOfMotion: "sagittal", support: "bilateral", equipment: "ski_erg", movementRole: "cardio", movementPattern: "cardio", tags: [] },
+  { name: "Air Bike", description: "Cardio", muscleGroup: "legs", planeOfMotion: "sagittal", support: "bilateral", equipment: "machine", movementRole: "cardio", movementPattern: "cardio", tags: [] },
+  { name: "Treadmill Run / Walk", description: "Cardio", muscleGroup: "legs", planeOfMotion: "sagittal", support: "dynamic", equipment: "machine", movementRole: "cardio", movementPattern: "cardio", tags: [] },
+  { name: "Zone 2 Cardio (Choice)", description: "Cardio", muscleGroup: "legs", planeOfMotion: "sagittal", support: "dynamic", equipment: "bodyweight", movementRole: "cardio", movementPattern: "cardio", tags: [] },
 ]
+
+type SeedTrack = {
+  slug: string
+  name: string
+  movementPattern: ExerciseMovementPatternValue
+  /** Exercise name placed at level 0. */
+  baseline: string
+  /** Exercise names ordered easiest → hardest; levels step by 10 around the baseline. */
+  exercises: string[]
+}
+
+const LEVEL_STEP = 10
+
+/**
+ * CFSC progression ladders. Each ladder's baseline is level 0; entries before it are
+ * regressions (-10, -20, …) and entries after it are progressions (+10, +20, …).
+ * An exercise may appear on more than one track.
+ */
+const PROGRESSION_TRACKS: SeedTrack[] = [
+  // Power
+  {
+    slug: "box-jump",
+    name: "Box Jump",
+    movementPattern: "plyometric",
+    baseline: "Box Jump",
+    exercises: ["Shuttle Jump", "Drop Squat", "Box Jump", "Jump Squat w/ Stick", "Continuous Jump Squat", "Medball or Weighted Vest Jump Squat"],
+  },
+  {
+    slug: "kb-swing",
+    name: "KB Swing",
+    movementPattern: "plyometric",
+    baseline: "KB Deadlift",
+    exercises: ["Toe Touch Progression", "Hip Hinge Patterning", "KB Deadlift", "KB Swing"],
+  },
+  {
+    slug: "chest-pass",
+    name: "Medball Chest Pass",
+    movementPattern: "plyometric",
+    baseline: "TK Dynamic Chest Pass",
+    exercises: ["TK (No Hinge) Chest Pass", "TK Dynamic Chest Pass", "Standing Chest Pass", "2-Point Chest Pass", "Sprint Start Chest Pass"],
+  },
+  {
+    slug: "lateral-bound",
+    name: "Lateral Bound",
+    movementPattern: "plyometric",
+    baseline: "Single Leg Lateral Bound w/ Stick",
+    exercises: ["Alternating Single Leg Balance Holds", "Single Leg Drop Squat", "Single Leg Lateral Bound w/ Stick", "Lateral Bound @ 45 degrees w/ Stick", "Lateral Bound @ a 45 w/ Mini-bounce", "Continuous Lateral Bound @ a 45"],
+  },
+  {
+    slug: "side-toss",
+    name: "Medball Side Toss",
+    movementPattern: "plyometric",
+    baseline: "1/2 Kneeling Side Toss",
+    exercises: ["1/2 Kneeling Side Toss", "Standing Side Toss", "Stepping Side Toss", "Lateral Bound Side Toss", "Shuffle or Crossover Side Toss"],
+  },
+
+  // Motor control
+  {
+    slug: "floor-slide",
+    name: "Floor Slide",
+    movementPattern: "motor_control",
+    baseline: "Supine Floor Slides w/ Exhale",
+    exercises: ["Supine Floor Slides w/ Exhale", "Seated Wall Slides", "Pressing Progressions"],
+  },
+  {
+    slug: "hip-flexion",
+    name: "Hip Flexion",
+    movementPattern: "motor_control",
+    baseline: "Supine Banded Hip Flexion Holds",
+    exercises: ["Supine Banded Hip Flexion Holds", "Straight Arm Plank Slider Hip Flexion", "1/2 Kneeling Hip Flexion Holds", "Wall Drills & Sled Push", "Skip & Sprint Progressions"],
+  },
+  {
+    slug: "leg-lower",
+    name: "Leg Lower",
+    movementPattern: "motor_control",
+    baseline: "Supported Leg Lower",
+    exercises: ["Supported Leg Lower", "Unsupported Leg Lower", "Sandbag OH Reaching Leg Lower", "SLDL Patterning"],
+  },
+  {
+    slug: "bridge-patterning",
+    name: "Bridge Patterning",
+    movementPattern: "motor_control",
+    baseline: "2-Leg Bridge",
+    exercises: ["2-Leg Bridge", "1-Leg Bridge", "Leg Curl and Bridging Progressions"],
+  },
+  {
+    slug: "bear-crawl",
+    name: "Bear Crawl",
+    movementPattern: "motor_control",
+    baseline: "6-Point Forward Bear Crawl",
+    exercises: ["Opposite Arm & Leg Reach", "6-Point Forward Bear Crawl", "4-Point Forward Bear Crawl", "4-Point Lateral Bear Crawl"],
+  },
+
+  // Anti-extension / rotation
+  {
+    slug: "straight-arm-plank",
+    name: "Straight Arm Plank",
+    movementPattern: "anti_extension",
+    baseline: "Straight Arm Clock Plank",
+    exercises: ["Straight Arm Plank", "Straight Arm Clock Plank", "Straight Arm Plank Taps or Reach", "Straight Arm Sandbag Pull Through"],
+  },
+  {
+    slug: "side-plank",
+    name: "Side Plank",
+    movementPattern: "anti_lateral_flexion",
+    baseline: "Side Plank",
+    exercises: ["Short Lever Side Plank", "Side Plank", "Side Plank Row", "Feet Elevated Side Plank", "Side Plank w/ Adduction"],
+  },
+  {
+    slug: "pallof-press",
+    name: "Anti-Rotation Press",
+    movementPattern: "anti_rotation",
+    baseline: "TK Anti-Rotation",
+    exercises: ["TK Anti-Rotation", "1/2 Kneeling Anti-Rotation", "Iso Split Squat Anti-Rotation", "Standing Anti-Rotation", "SL Anti-Rotation"],
+  },
+  {
+    slug: "chop-lift",
+    name: "Chop/Lift",
+    movementPattern: "anti_rotation",
+    baseline: "1/2 Kneeling Inline Chop/Lift",
+    exercises: ["Tall Kneeling Chop/Lift", "1/2 Kneeling Inline Chop/Lift", "Iso Split Squat Inline Chop/Lift", "Standing Static Chop/Lift", "Dynamic Chop/Lift"],
+  },
+  {
+    slug: "push-pull",
+    name: "Cable Push/Pull",
+    movementPattern: "anti_rotation",
+    baseline: "TK Push/Pull",
+    exercises: ["TK Push/Pull", "1/2 Kneeling Push/Pull", "Standing Push/Pull", "Dynamic Push/Pull"],
+  },
+  {
+    slug: "landmine-anti-rotation",
+    name: "Landmine Anti-Rotation",
+    movementPattern: "anti_rotation",
+    baseline: "TK Landmine Anti-Rotation",
+    exercises: ["TK Landmine Anti-Rotation", "1/2 Kneeling Landmine Anti-Rotation", "Standing Landmine Anti-Rotation", "Standing Landmine w/ Rotation"],
+  },
+  {
+    slug: "front-plank",
+    name: "Front Plank",
+    movementPattern: "anti_extension",
+    baseline: "Front Plank",
+    exercises: ["Elbows Elevated Front Plank", "Front Plank", "Feet Elevated Front Plank", "Body Saw"],
+  },
+  {
+    slug: "rollout",
+    name: "Rollout",
+    movementPattern: "anti_extension",
+    baseline: "Ring Fallout",
+    exercises: ["Ring Fallout", "Stability Ball Rollout", "Wheel Rollout"],
+  },
+  {
+    slug: "carry",
+    name: "Loaded Carry",
+    movementPattern: "carry",
+    baseline: "Goblet Carry",
+    exercises: ["Goblet Carry", "Farmer Carry", "Suitcase Carry", "Waiters Carry Bottoms Up", "Overhead Carry"],
+  },
+
+  // Horizontal press
+  {
+    slug: "push-up",
+    name: "Push Up",
+    movementPattern: "horizontal_press",
+    baseline: "Push Up",
+    exercises: ["Straight Arm Plank", "Hands Elevated Push Up", "Push Up", "Feet Elevated Push Up", "Weighted Push Up", "Ring or Bosu Push Up"],
+  },
+  {
+    slug: "db-bench-press",
+    name: "DB Bench Press",
+    movementPattern: "horizontal_press",
+    baseline: "DB Bench Press",
+    exercises: ["DB Bench Press", "Alt DB Bench Press", "One Arm DB Bench"],
+  },
+  {
+    slug: "cable-press",
+    name: "One Arm Cable Press",
+    movementPattern: "horizontal_press",
+    baseline: "1/2 Kneeling Inline Press",
+    exercises: ["TK One Arm Cable Press", "1/2 Kneeling Inline Press", "Iso Split Squat Inline Press", "Standing One Arm Cable Press"],
+  },
+
+  // Vertical press
+  {
+    slug: "overhead-press",
+    name: "Overhead Press",
+    movementPattern: "vertical_press",
+    baseline: "1/2 Kneeling Landmine Press",
+    exercises: ["1/2 Kneeling Landmine Press", "1/2 Kneeling KB/DB Alt Press", "1/2 Kneeling One Arm KB/DB Press", "Standing Alt KB/DB Press", "Standing One Arm KB/DB Press"],
+  },
+  {
+    slug: "get-up",
+    name: "Get Up",
+    movementPattern: "vertical_press",
+    baseline: "1/2 Get Up No Weight",
+    exercises: ["1/4 Get Up No Weight", "1/2 Get Up No Weight", "1/2 Get Up w/ Weight", "3/4 Get Up w/ Weight", "Full Get Up w/ Weight"],
+  },
+
+  // Horizontal pull
+  {
+    slug: "ring-row",
+    name: "Ring Row",
+    movementPattern: "horizontal_pull",
+    baseline: "Ring Row",
+    exercises: ["Ring Row", "Feet Elevated Ring Row", "Weighted Vest Ring Row"],
+  },
+  {
+    slug: "db-row",
+    name: "DB Row",
+    movementPattern: "horizontal_pull",
+    baseline: "DB Row",
+    exercises: ["1/2 Kneeling 1-Arm Cable Row", "Ring Row", "Bench Straddle (Supported) DB Row", "DB Row"],
+  },
+  {
+    slug: "cable-row",
+    name: "One Arm Cable Row",
+    movementPattern: "horizontal_pull",
+    baseline: "1/2 Kneeling 1-Arm Cable Row",
+    exercises: ["1/2 Kneeling 1-Arm Cable Row", "Iso Split Squat 1-Arm Cable Row", "Standing 1-Arm Cable Row", "Standing 1-Arm 1-Leg Row", "Dynamic 1-Arm 1-Leg Row", "Rotational Row"],
+  },
+
+  // Vertical pull
+  {
+    slug: "chin-up",
+    name: "Chin Up",
+    movementPattern: "vertical_pull",
+    baseline: "Chin Up",
+    exercises: ["Cable X-Pulldown (or Lat Pulldown)", "Chin Up Eccentrics (on Rings or Bar)", "Chin Up Band Assisted", "Chin Up", "Weighted Chin Up", "Pull Up", "Weighted Pull Up"],
+  },
+  {
+    slug: "cable-pulldown",
+    name: "Cable X-Pulldown",
+    movementPattern: "vertical_pull",
+    baseline: "Cable X-Pulldown",
+    exercises: ["Cable X-Pulldown", "Iso Alt Cable X-Pulldown", "Cable X-Pulldown w/ Tricep Extension"],
+  },
+
+  // Knee dominant
+  {
+    slug: "split-squat",
+    name: "Split Squat",
+    movementPattern: "knee_dominant",
+    baseline: "Split Squat",
+    exercises: ["Assisted (Supported) Split Squat", "Split Squat Hold", "Split Squat", "Goblet Split Squat", "2 KB/DB Split Squat"],
+  },
+  {
+    slug: "rfe-split-squat",
+    name: "RFE Split Squat",
+    movementPattern: "knee_dominant",
+    baseline: "5 Second Eccentric RFE Split Squat",
+    exercises: ["5 Second Eccentric RFE Split Squat", "Goblet RFE Split Squat", "2 DB RFE Split Squat", "U-Bar RFE Split Squat"],
+  },
+  {
+    slug: "box-squat",
+    name: "Squat to Box",
+    movementPattern: "knee_dominant",
+    baseline: "Goblet Squat to a Parallel Box",
+    exercises: ["Heels Elevated Squat to a Parallel Box", "Medball Reaching Squat to a Parallel Box", "Goblet Squat to a Parallel Box", "2 KB Goblet Squat to a Parallel Box", "Front Squat to a Parallel Box"],
+  },
+  {
+    slug: "lateral-squat",
+    name: "Lateral Squat",
+    movementPattern: "knee_dominant",
+    baseline: "Medball Reaching Lateral Squat",
+    exercises: ["BW Lateral Squat", "Medball Reaching Lateral Squat", "Goblet Lateral Squat", "1 or 2 DB Lateral Squat", "1 or 2 DB Lateral Lunge"],
+  },
+  {
+    slug: "squat-matrix",
+    name: "Squat / Lunge Matrix",
+    movementPattern: "knee_dominant",
+    baseline: "BW Squat Matrix",
+    exercises: ["BW Squat Matrix", "BW Lunge Matrix", "Medball Reaching Lunge Matrix"],
+  },
+  {
+    slug: "sumo-squat",
+    name: "Sumo Squat",
+    movementPattern: "knee_dominant",
+    baseline: "Sumo Squat Holds",
+    exercises: ["Heel Elevated Sumo Squat Hold", "Sumo Squat Holds", "Sumo Squat Pressout", "Sumo Squat Curl Press"],
+  },
+
+  // Hip dominant
+  {
+    slug: "sldl",
+    name: "Single Leg Deadlift",
+    movementPattern: "hip_dominant",
+    baseline: "Cross Reaching SLDL",
+    exercises: ["Assisted (Supported) SLDL", "Cross Reaching SLDL", "Medball Reaching SLDL", "1 KB/DB SLDL", "2 KB/DB SLDL", "U-Bar or Barbell SLDL"],
+  },
+  {
+    slug: "hip-bridge",
+    name: "Hip Bridge",
+    movementPattern: "hip_dominant",
+    baseline: "2-Leg Bridge",
+    exercises: ["2-Leg Bridge", "1-Leg Bridge", "Shoulders Elevated 2-Leg Bridge", "Shoulders Elevated 1-Leg Bridge", "Shoulder Elevated 1 or 2-Leg Bridge w/ Sandbag"],
+  },
+  {
+    slug: "slider-leg-curl",
+    name: "Slider Leg Curl",
+    movementPattern: "hip_dominant",
+    baseline: "Slider 2-Leg Bridge Leg Curl (Eccentric Only)",
+    exercises: ["Slider 2-Leg Bridge Leg Curl (Eccentric Only)", "Slider 2-Leg Bridge Leg Curls", "1-Leg Bridge Slider Leg Curl (Eccentric Only)", "1-Leg Bridge Slider Leg Curls"],
+  },
+  {
+    slug: "slider-reverse-lunge",
+    name: "Slider Reverse Lunge",
+    movementPattern: "hip_dominant",
+    baseline: "BW Slider Reverse Lunge",
+    exercises: ["Split Squat","BW Slider Reverse Lunge", "Goblet Slider Reverse Lunge", "1 KB Slider Reverse Lunge", "2 KB Slider Reverse Lunge", "2 KB Rack Pos. Slider Reverse Lunge"],
+  },
+  {
+    slug: "ffe-reverse-lunge",
+    name: "Front Foot Elevated Reverse Lunge",
+    movementPattern: "hip_dominant",
+    baseline: "Front Foot Elevated BW Reverse Lunge",
+    exercises: ["Split Squat", "BW Reverse Lunge", "Front Foot Elevated BW Reverse Lunge", "Goblet Front Foot Elevated Reverse Lunge", "1 DB Front Foot Elevated Reverse Lunge", "2 DB Front Foot Elevated Reverse Lunge"],
+  },
+]
+
+const TRACK_BASELINE_NAMES = new Set(PROGRESSION_TRACKS.map((track) => track.baseline))
+
+function trackLevels(track: SeedTrack): Array<{ name: string; level: number }> {
+  const baselineIndex = track.exercises.indexOf(track.baseline)
+  return track.exercises.map((name, index) => ({
+    name,
+    level: (index - baselineIndex) * LEVEL_STEP,
+  }))
+}
+
+/** Fail fast on typos so a bad track never half-seeds. */
+function validateTracks() {
+  const exerciseNames = new Set(SYSTEM_EXERCISES.map((exercise) => exercise.name))
+  const slugs = new Set<string>()
+  const errors: string[] = []
+
+  for (const track of PROGRESSION_TRACKS) {
+    if (slugs.has(track.slug)) errors.push(`duplicate track slug "${track.slug}"`)
+    slugs.add(track.slug)
+
+    if (!track.exercises.includes(track.baseline)) {
+      errors.push(`track "${track.slug}" baseline "${track.baseline}" is not in its exercise list`)
+    }
+    if (new Set(track.exercises).size !== track.exercises.length) {
+      errors.push(`track "${track.slug}" lists an exercise more than once`)
+    }
+    for (const name of track.exercises) {
+      if (!exerciseNames.has(name)) {
+        errors.push(`track "${track.slug}" references unknown exercise "${name}"`)
+      }
+    }
+  }
+
+  if (errors.length > 0) {
+    throw new Error(`Invalid PROGRESSION_TRACKS:\n  ${errors.join("\n  ")}`)
+  }
+}
+
+async function seedProgressionTracks(
+  exerciseIds: Map<string, string>,
+  dryRun: boolean
+) {
+  let tracksCreated = 0
+  let tracksUpdated = 0
+  let tracksUnchanged = 0
+
+  for (const track of PROGRESSION_TRACKS) {
+    const levels = trackLevels(track)
+    const [existing] = await db
+      .select()
+      .from(ProgressionTrack)
+      .where(eq(ProgressionTrack.slug, track.slug))
+      .limit(1)
+
+    const existingEntries = existing
+      ? await db
+          .select({
+            exerciseId: ProgressionTrackExercise.exerciseId,
+            level: ProgressionTrackExercise.level,
+          })
+          .from(ProgressionTrackExercise)
+          .where(eq(ProgressionTrackExercise.trackId, existing.id))
+      : []
+
+    const desiredKey = levels
+      .map(({ name, level }) => `${exerciseIds.get(name) ?? name}:${level}`)
+      .sort()
+      .join("|")
+    const existingKey = existingEntries
+      .map(({ exerciseId, level }) => `${exerciseId}:${level}`)
+      .sort()
+      .join("|")
+
+    const unchanged =
+      existing &&
+      existing.name === track.name &&
+      existing.movementPattern === track.movementPattern &&
+      existing.isSystem &&
+      existing.createdById === null &&
+      desiredKey === existingKey
+
+    if (unchanged) {
+      tracksUnchanged += 1
+      console.log(`  ok track: ${track.slug}`)
+      continue
+    }
+
+    if (dryRun) {
+      if (existing) tracksUpdated += 1
+      else tracksCreated += 1
+      console.log(`  dry-run ${existing ? "update" : "create"} track: ${track.slug}`)
+      continue
+    }
+
+    const missing = levels.filter(({ name }) => !exerciseIds.has(name))
+    if (missing.length > 0) {
+      throw new Error(
+        `Track "${track.slug}" is missing exercise ids for: ${missing.map((m) => m.name).join(", ")}`
+      )
+    }
+
+    await db.transaction(async (tx) => {
+      const now = new Date()
+      let trackId: string
+
+      if (existing) {
+        await tx
+          .update(ProgressionTrack)
+          .set({
+            name: track.name,
+            movementPattern: track.movementPattern,
+            isSystem: true,
+            createdById: null,
+            updatedAt: now,
+          })
+          .where(eq(ProgressionTrack.id, existing.id))
+        trackId = existing.id
+      } else {
+        const [created] = await tx
+          .insert(ProgressionTrack)
+          .values({
+            slug: track.slug,
+            name: track.name,
+            movementPattern: track.movementPattern,
+            isSystem: true,
+            createdById: null,
+            updatedAt: now,
+          })
+          .returning({ id: ProgressionTrack.id })
+        trackId = created.id
+      }
+
+      // Replace the ladder wholesale so reordering never trips the (trackId, level) unique constraint.
+      await tx
+        .delete(ProgressionTrackExercise)
+        .where(eq(ProgressionTrackExercise.trackId, trackId))
+      await tx.insert(ProgressionTrackExercise).values(
+        levels.map(({ name, level }) => ({
+          trackId,
+          exerciseId: exerciseIds.get(name)!,
+          level,
+        }))
+      )
+    })
+
+    if (existing) tracksUpdated += 1
+    else tracksCreated += 1
+    console.log(`  ${existing ? "updated" : "created"} track: ${track.slug}`)
+  }
+
+  return { tracksCreated, tracksUpdated, tracksUnchanged }
+}
 
 function hasFlag(name: string): boolean {
   return process.argv.includes(`--${name}`)
@@ -252,14 +864,21 @@ async function main() {
     console.log(
       "Existing matches by name are promoted to system (createdById cleared)."
     )
+    console.log(
+      "Then upserts system progression tracks by slug and replaces their exercise levels."
+    )
     process.exit(0)
   }
+
+  validateTracks()
 
   let created = 0
   let promoted = 0
   let unchanged = 0
+  const exerciseIds = new Map<string, string>()
 
-  for (const exercise of SYSTEM_EXERCISES) {
+  for (const raw of SYSTEM_EXERCISES) {
+    const exercise = withTaxonomy(raw)
     const existingRows = await db
       .select()
       .from(Exercise)
@@ -269,10 +888,18 @@ async function main() {
     const existing = existingRows[0]
 
     if (existing) {
+      exerciseIds.set(exercise.name, existing.id)
+      const tagsEqual =
+        JSON.stringify([...(existing.tags ?? [])].sort()) ===
+        JSON.stringify([...(exercise.tags ?? [])].sort())
       const needsPromotion =
         !existing.isSystem ||
         existing.createdById !== null ||
-        existing.description !== exercise.description
+        existing.description !== exercise.description ||
+        existing.movementRole !== exercise.movementRole ||
+        existing.movementPattern !== exercise.movementPattern ||
+        existing.isBaseline !== exercise.isBaseline ||
+        !tagsEqual
 
       if (!needsPromotion) {
         unchanged += 1
@@ -292,6 +919,10 @@ async function main() {
         planeOfMotion: exercise.planeOfMotion,
         support: exercise.support,
         equipment: exercise.equipment,
+        movementRole: exercise.movementRole,
+        movementPattern: exercise.movementPattern,
+        isBaseline: exercise.isBaseline,
+        tags: exercise.tags,
         isSystem: true,
         createdById: null,
       })
@@ -307,26 +938,40 @@ async function main() {
       continue
     }
 
-    await createExercise({
+    const [createdRow] = await createExercise({
       name: exercise.name,
       description: exercise.description,
       muscleGroup: exercise.muscleGroup,
       planeOfMotion: exercise.planeOfMotion,
       support: exercise.support,
       equipment: exercise.equipment,
+      movementRole: exercise.movementRole,
+      movementPattern: exercise.movementPattern,
+      isBaseline: exercise.isBaseline,
+      tags: exercise.tags,
       isSystem: true,
       createdById: null,
     })
 
+    exerciseIds.set(exercise.name, createdRow.id)
     created += 1
     console.log(`  created: ${exercise.name}`)
   }
+
+  console.log("")
+  console.log("Progression tracks:")
+  const tracks = await seedProgressionTracks(exerciseIds, dryRun)
 
   console.log("")
   console.log(
     dryRun
       ? `Dry run complete: ${created} would be created, ${promoted} would be promoted, ${unchanged} already system (${SYSTEM_EXERCISES.length} total).`
       : `Done: ${created} created, ${promoted} promoted, ${unchanged} unchanged (${SYSTEM_EXERCISES.length} total).`
+  )
+  console.log(
+    dryRun
+      ? `Tracks: ${tracks.tracksCreated} would be created, ${tracks.tracksUpdated} would be updated, ${tracks.tracksUnchanged} unchanged (${PROGRESSION_TRACKS.length} total).`
+      : `Tracks: ${tracks.tracksCreated} created, ${tracks.tracksUpdated} updated, ${tracks.tracksUnchanged} unchanged (${PROGRESSION_TRACKS.length} total).`
   )
   console.log("System library exercises are visible to every coach.")
 
